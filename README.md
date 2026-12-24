@@ -9,7 +9,7 @@ npm install
 npm run dev                                   # http://localhost:8793, data in ./data
 node dist/server.mjs invite-owner "Owner"     # a one-time link for the first person
 npm test
-PLAYWRIGHT_BROWSERS_PATH=node_modules/.browsers npm run e2e            # both engines, two phone sizes
+PLAYWRIGHT_BROWSERS_PATH=node_modules/.browsers npm run e2e            # both engines: the whole path, the sound, every screen size
 ```
 
 ## How it works

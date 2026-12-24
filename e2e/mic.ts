@@ -1,0 +1,27 @@
+// A recorded voice in place of the microphone.
+import { writeFileSync } from 'node:fs';
+
+/** Sung C4 D4 E4 F4 E4 D4 with short breaths, looped by the browser as the microphone. */
+export function wav(file: string): string {
+  const rate = 48000, seq = [60, 62, 64, 65, 65, 64, 62], out: number[] = [];
+  for (const m of seq) {
+    const f = 440 * 2 ** ((m - 69) / 12), n = rate * 0.85;
+    for (let i = 0; i < n; i++) { const t = i / rate, env = Math.min(1, i / 2000, (n - i) / 2000); out.push(env * (0.3 * Math.sin(2 * Math.PI * f * t) + 0.15 * Math.sin(4 * Math.PI * f * t) + 0.08 * Math.sin(6 * Math.PI * f * t))); }
+    for (let i = 0; i < rate * 0.2; i++) out.push(0);
+  }
+  const b = Buffer.alloc(44 + out.length * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + out.length * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(out.length * 2, 40);
+  out.forEach((v, i) => b.writeInt16LE(Math.round(v * 32000), 44 + i * 2));
+  writeFileSync(file, b); return file;
+}
+/** WebKit has no fake microphone, so the same recording is played into a media stream inside the page. */
+export function fakeMicrophone(data: string) {
+  const get = async () => {
+    const c = new AudioContext(), src = c.createBufferSource(), to = c.createMediaStreamDestination();
+    await c.resume();
+    src.buffer = await c.decodeAudioData(Uint8Array.from(atob(data), x => x.charCodeAt(0)).buffer); src.loop = true; src.connect(to); src.start();
+    return to.stream;
+  };
+  Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: get, enumerateDevices: async () => [], addEventListener() {} } });
+}

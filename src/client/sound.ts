@@ -16,8 +16,19 @@ const SOUNDS: Record<string, Bank> = {
 };
 const TONE = { gain: 0.25, attack: 0.04, release: 0.08 };
 
+// An iPhone with the ringer off also mutes a web page, unless the page says it plays media
+// (WebKit bug 251532). A page that only plays gets no microphone, so recording has its own type.
+let recording = false;
+function declare() {
+  const session = (navigator as { audioSession?: { type: string } }).audioSession, type = recording ? 'play-and-record' : 'playback';
+  if (session && session.type !== type) session.type = type;
+}
+/** To be called before the microphone is asked for and after it is let go. */
+export function microphone(on: boolean) { recording = on; declare(); }
+
 let ctx: AudioContext | undefined, chosen = 'tone';
 export async function audio(): Promise<AudioContext> {
+  declare();
   if (!ctx) {
     const c = ctx = new AudioContext();
     c.addEventListener('statechange', () => { if (c.state !== 'running') cutNote(); }); // a phone call

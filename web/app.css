@@ -8,8 +8,9 @@ h1 { margin:0 0 4px; font-size:28px; }
 .controls { display:flex; flex-wrap:wrap; gap:12px 18px; align-items:center; }
 label { display:flex; gap:8px; align-items:center; }
 select, input[type=range], button { font:inherit; }
-select { background:#0b0f12; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
-button { background:#1d262c; color:var(--ink); border:1px solid #33404a; border-radius:10px; padding:9px 16px; cursor:pointer; }
+/* The arrow is drawn here: Safari on a Mac keeps its own lists low whatever the height asked for. */
+select { -webkit-appearance:none; appearance:none; min-height:40px; background:linear-gradient(45deg, transparent 50%, var(--ink) 50%) right 13px center/6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, var(--ink) 50%) right 7px center/6px 6px no-repeat #0b0f12; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:6px 26px 6px 10px; }
+button { background:#1d262c; color:var(--ink); border:1px solid #33404a; border-radius:10px; min-height:40px; padding:9px 16px; cursor:pointer; }
 button.primary { background:#2b6e3f; border-color:#3c8f55; }
 button:disabled { opacity:.45; cursor:default; }
 #start.recording { background:#a8322c; border-color:#d0463f; color:#fff; }
@@ -17,19 +18,19 @@ button:disabled { opacity:.45; cursor:default; }
 .big { font-size:42px; font-weight:700; font-variant-numeric:tabular-nums; }
 .cap { font-size:13px; color:var(--muted); }
 .sub { font-size:18px; }
+#sungName:empty::before { content:'\a0'; }
 #needle { position:relative; height:46px; margin-top:16px; border-radius:10px; background:linear-gradient(90deg,#3a1715,#3a3215 30%,#163a1d 42%,#163a1d 58%,#3a3215 70%,#3a1715); }
 #zone { position:absolute; top:0; bottom:0; background:#4fc04f22; border-left:1px solid #4fc04f88; border-right:1px solid #4fc04f88; }
 #mark { position:absolute; top:-4px; bottom:-4px; width:4px; margin-left:-2px; background:#fff; border-radius:2px; display:none; }
 .scale { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:4px; }
-.plot-title { display:flex; justify-content:space-between; margin:10px 0 4px; font-size:13px; }
+.plot-title { display:flex; justify-content:space-between; margin:0 0 4px; font-size:13px; }
 .plot-title span { color:var(--muted); font-variant-numeric:tabular-nums; }
-canvas { width:100%; height:175px; display:block; background:#0b0f12; border-radius:8px; }
-#overview { height:76px; }
+canvas { width:100%; display:block; background:#0b0f12; border-radius:8px; }
 .results { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; text-align:center; }
 .results .big { font-size:28px; }
-.tabs { display:flex; gap:8px; margin-top:16px; }
+.tabs { display:flex; gap:8px; }
 .tabs button.on { background:#2b6e3f; border-color:#3c8f55; }
-.lyric { font-size:22px; margin:4px 0 12px; }
+.lyric { font-size:22px; }
 .chips { display:flex; flex-wrap:wrap; gap:8px; }
 .chip { display:flex; flex-direction:column; align-items:center; gap:2px; min-width:48px; padding:6px 10px; border-radius:8px; background:#0b0f12; border:1px solid var(--line); font-variant-numeric:tabular-nums; }
 button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; cursor:pointer; touch-action:manipulation; }
@@ -38,42 +39,124 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
 .chip.done { background:#163a1d; border-color:#2b6e3f; color:#9fe0a8; }
 .chip.now { border-color:#fff; box-shadow:0 0 0 2px #ffffff55; font-weight:700; }
 .chip.skip { color:var(--muted); text-decoration:line-through; }
-#songMsg { min-height:24px; margin-top:12px; }
 [hidden] { display:none !important; }
+.pick { min-width:0; }
 .pick select { min-width:0; max-width:100%; }
-.settings { width:100%; }
-.settings summary { cursor:pointer; color:var(--muted); }
-.settings .controls { margin-top:12px; }
-.nav { display:grid; grid-template-columns:repeat(4,auto); justify-content:start; gap:8px; margin-top:12px; }
-.actionbar { position:sticky; bottom:0; z-index:5; display:flex; gap:10px; padding:12px 0; background:linear-gradient(transparent, var(--bg) 30%); }
+.nav { display:grid; grid-template-columns:repeat(4,auto); justify-content:start; gap:8px; }
+.actionbar { display:flex; gap:10px; }
 .actionbar button { flex:1; padding:12px 8px; white-space:nowrap; }
 .actionbar #start { flex:1.6; font-weight:700; }
 /* Held down on a phone, the note button must not select text, open a menu or scroll. */
 .actionbar { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 #play { touch-action:none; }
-/* On a phone the settings fold away, everything fits one column and the main buttons stay at the bottom. */
+
+/* The singing screen takes exactly the visible part of the window (dvh: without the browser's bars) and never
+   scrolls. The graphs get whatever height is left; a long phrase is packed tighter, see fitPhrase(). Below the
+   minimal height, for example with a keyboard open, the page scrolls instead of falling apart. */
+#trainer { position:relative; display:flex; flex-direction:column; gap:var(--gap); height:100vh; height:100dvh; min-height:var(--least); padding:var(--edge); --gap:12px; --edge:20px; --plots:190px; --least:700px; }
+#trainer .side { display:contents; }
+#trainer .panel { margin-top:0; }
+#trainer :is(.top, .intro, .choose, .actionbar, .results) { flex:none; }
+#trainer > .side > .top { gap:8px 10px; }
+#trainer .tabs { margin-right:auto; }
+#trainer h1 { margin:0 10px 0 0; white-space:nowrap; }
+.choose { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; }
+.choose .pick { flex:1 1 40%; }
+.choose .pick:has(#song) { flex-basis:100%; }
+.choose .pick select { flex:1; text-overflow:ellipsis; }
+.song { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; gap:8px; }
+.song > * { flex:none; }
+#songTitle { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.lyric { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; line-height:1.35; }
+/* The inner edge leaves room for the ring around the current syllable. */
+.song .chips { flex:0 1 auto; min-height:46px; margin:-3px; padding:3px; overflow-y:auto; overscroll-behavior:contain; }
+#songMsg { min-height:24px; }
+.now-panel { flex:1 0 auto; display:flex; flex-direction:column; }
+.now-panel > * { flex:none; }
+.plots { flex:1 0 var(--plots); min-height:0; display:flex; flex-direction:column; gap:10px; margin-top:10px; }
+.plot { position:relative; flex:7 1 0; min-height:0; display:flex; flex-direction:column; }
+.plot + .plot { flex-grow:3.4; }
+.plot canvas { flex:1 1 0; min-height:0; contain:size; }
+.actionbar { order:1; }
+/* Packed: first smaller syllables, then without the line of words, which the syllables repeat anyway. */
+.song.packed .chips { gap:4px; }
+.song.packed .chip { gap:0; min-width:40px; min-height:40px; justify-content:center; padding:1px 4px; line-height:1.25; }
+.song.packed .chip .syl { font-size:14px; }
+.song.packed.tight .lyric { display:none; }
+
+#settings { position:absolute; z-index:10; inset:auto var(--edge) calc(var(--edge) + 56px); width:auto; max-width:none; max-height:calc(100% - 2 * var(--edge) - 56px); margin:0; padding:14px 16px 16px; overflow-y:auto; background:var(--panel); color:var(--ink); border:1px solid #33404a; border-radius:14px; box-shadow:0 8px 40px #000; }
+#settings h2 { margin:0; font-size:18px; }
+#settings .controls { margin-top:12px; }
+#settings :is(label, input[type=range]) { min-height:40px; }
+
 @media (max-width:640px){
   main { padding:14px 12px 20px; }
   h1 { font-size:22px; }
-  .intro { display:none; }
   .panel { padding:12px; margin-top:10px; }
-  .tabs { margin-top:10px; }
-  .pick { width:100%; }
-  .pick select { flex:1; }
-  .live { grid-template-columns:1fr 1fr 1fr; gap:6px; }
-  .big { font-size:28px; }
-  .sub { font-size:13px; }
-  .cap { font-size:11px; }
-  #needle { height:34px; margin-top:10px; }
-  canvas { height:110px; }
-  #overview { height:52px; }
-  .results { grid-template-columns:1fr 1fr; }
-  .lyric { font-size:19px; margin:2px 0 8px; }
+}
+/* Phones and low windows. */
+@media (max-width:640px), (max-height:700px), (orientation:portrait) and (max-height:1100px){
+  #trainer { --gap:6px; --edge:8px; --plots:clamp(76px, 12dvh, 160px); --least:480px; }
+  #trainer .panel { padding:6px 10px; }
+  .intro { display:none; }
+  #trainer .tabs button { padding:8px 12px; font-size:15px; }
+  #trainer .choose { flex-wrap:nowrap; gap:6px; padding:0; border:0; background:none; }
+  .choose .pick, .choose .pick:has(#song) { flex:1 1 0; }
+  .choose .pick span, #trainer h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .choose .pick select { width:100%; }
+  .choose button { padding:8px 10px; font-size:15px; }
+  .song { gap:5px; }
+  .song .cap { line-height:1.3; }
+  .lyric { font-size:18px; line-height:1.3; -webkit-line-clamp:1; }
   .chips { gap:5px; }
   .chip { min-width:44px; padding:4px 6px; }
   .chip .syl { font-size:15px; }
-  .nav { grid-template-columns:repeat(4,1fr); }
-  .nav button { padding:9px 4px; font-size:14px; }
+  /* The message after a phrase takes the place of its title. */
+  #songMsg { order:-1; min-height:0; font-size:13px; line-height:17px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  #songMsg:empty { display:none; }
+  .song:has(#songMsg:not(:empty)) #songTitle { display:none; }
+  .nav { grid-template-columns:repeat(4,1fr); gap:6px; }
+  .nav button { padding:8px 2px; font-size:14px; white-space:nowrap; }
+  .live { grid-template-columns:minmax(0,1fr) repeat(2, minmax(max-content,1fr)); gap:6px; white-space:nowrap; }
+  #sungName { overflow:hidden; text-overflow:ellipsis; }
+  .live .big { font-size:28px; line-height:1.1; }
+  .sub { font-size:13px; line-height:1.25; }
+  .cap { font-size:12px; line-height:1.3; }
+  #needle { height:30px; margin-top:6px; }
+  /* The numbers lie on the scale, the captions on the graphs: the height goes to the graphs. */
+  .scale { position:relative; margin:-17px 6px 0; line-height:17px; color:#c3c9cf; text-shadow:0 0 3px #000; pointer-events:none; }
+  .plots { gap:5px; margin-top:6px; }
+  .plot + .plot { min-height:24px; }
+  .plot-title { position:absolute; inset:1px 8px auto; margin:0; font-size:12px; line-height:16px; text-shadow:0 0 3px #000; pointer-events:none; }
+  #trainer .results { grid-template-columns:.9fr 1.1fr; gap:0 16px; white-space:nowrap; padding:2px; border:0; background:none; }
+  .results > div { display:flex; gap:6px; flex-direction:row-reverse; justify-content:space-between; align-items:center; }
+  .results .big { font-size:15px; line-height:18px; }
+  .actionbar { gap:8px; }
+  .actionbar button { padding:8px; min-height:44px; }
+  #settings { padding:10px 12px; }
+  #settings .controls { gap:4px 16px; margin-top:6px; }
+}
+/* The lowest screens: the name of the note takes the place of its caption. */
+@media (max-height:600px){
+  #sungName:empty, #sungName:not(:empty) + .cap { display:none; }
+  .sub { font-size:12px; }
+  #trainer .now-panel { padding:6px 8px; }
+  #needle { height:26px; }
+}
+/* A tall phone has room for the name of the page. */
+@media (max-width:640px) and (min-height:740px){
+  #trainer { --gap:8px; }
+  #trainer h1 { position:static; width:auto; height:auto; clip-path:none; }
+  #trainer > .side > .top { flex-wrap:wrap; }
+  #trainer > .side > .top .tabs { order:1; width:100%; }
+  #trainer .panel:not(.choose, .results) { padding:10px 12px; }
+}
+/* Wide: what is chosen on the left, what is heard on the right. */
+@media (min-width:600px) and (orientation:landscape), (min-width:1100px){
+  #trainer { flex-direction:row; max-width:1400px; --least:300px; }
+  #trainer > .side { display:flex; flex-direction:column; gap:var(--gap); flex:1 1 0; min-width:0; }
+  #trainer .actionbar { margin-top:auto; }
+  #settings { inset:var(--edge) var(--edge) auto calc(50% + var(--gap) / 2); max-height:calc(100% - 2 * var(--edge)); }
 }
 
 /* Library, editor and the other screens. Same palette, same buttons. */
@@ -81,6 +164,7 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
 .top button { padding:7px 12px; font-size:15px; white-space:nowrap; }
 input[type=text], textarea { font:inherit; font-size:16px; width:100%; background:#0b0f12; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:9px 10px; }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .chip:focus-visible { outline:2px solid #9fe0a8; outline-offset:2px; }
+#view .actionbar { position:sticky; bottom:0; z-index:5; padding:12px 0; background:linear-gradient(transparent, var(--bg) 30%); }
 #view h2 { font-size:18px; margin:0 0 8px; }
 #view p { margin:6px 0 10px; }
 #view .field { display:block; margin:10px 0 4px; font-size:14px; color:var(--muted); }

@@ -1,7 +1,7 @@
 // The trainer itself: look and behaviour are those of the original single-page version.
 import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
 import { detectPitch } from './pitch.ts';
-import { audio, chooseSound, cutNote, holdButton, startVoice } from './sound.ts';
+import { audio, chooseSound, cutNote, holdButton, microphone, startVoice } from './sound.ts';
 import { $ as byId } from './ui.ts';
 
 const $ = (id: string) => byId<any>(id);
@@ -68,7 +68,7 @@ function setMode(m: string) {
   mode = m; localStorage.setItem('sustain-mode', m);
   $('modeNote').classList.toggle('on', m === 'note'); $('modeSong').classList.toggle('on', m === 'song');
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach(el => { el.hidden = el.dataset.mode !== m; });
-  if (m === 'song') loadPhrase(phraseIdx);
+  if (m === 'song') { loadPhrase(phraseIdx); fitPhrase(); }
 }
 function loadPhrase(n: number) {
   clearTimeout(advanceTimer);
@@ -85,7 +85,8 @@ function renderPhrase() {
   $('lyric').textContent = p.text; $('lyric').hidden = !p.text;
   // Chips are rebuilt only for another phrase or key, so a tap or keyboard focus survives a note change.
   const labels = p.notes.map(m => latin(m + shift())), key = JSON.stringify([current.id, phraseIdx, labels, p.syl]);
-  if ($('chips').dataset.key !== key) {
+  const fresh = $('chips').dataset.key !== key;
+  if (fresh) {
     $('chips').dataset.key = key;
     $('chips').replaceChildren(...labels.map((label, k) => {
       const el = document.createElement('button'), syl = document.createElement('span'), nt = document.createElement('span');
@@ -100,6 +101,22 @@ function renderPhrase() {
     el.className = 'chip' + (k < noteIdx ? (phraseLog[k] === null ? ' skip' : ' done') : k === noteIdx ? ' now' : '');
     if (k === noteIdx) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
   });
+  if (fresh) fitPhrase(); else showCurrent();
+}
+/** Packs a phrase that does not fit tighter, step by step; if even that is not enough, the syllables scroll. */
+function fitPhrase() {
+  const box = $('chips') as HTMLElement, panel = $('songPanel') as HTMLElement;
+  panel.classList.remove('packed', 'tight');
+  for (const step of ['packed', 'tight']) if (box.scrollHeight > box.clientHeight + 1) panel.classList.add(step);
+  showCurrent();
+}
+function showCurrent() {
+  const box = $('chips') as HTMLElement, el = box.children[Math.min(noteIdx, box.children.length - 1)];
+  if (!el || box.scrollHeight <= box.clientHeight + 1) return;
+  const a = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  // A row of what comes next stays in sight where there is room for it.
+  const spare = Math.max(3, Math.min(a.height + 7, b.height - a.height - 3));
+  if (a.top < b.top + 3) box.scrollTop += a.top - b.top - 3; else if (a.bottom > b.bottom - spare) box.scrollTop += a.bottom - b.bottom + spare;
 }
 /** A tap on a syllable: the phrase goes on from it, what was passed over does not count. */
 function jumpTo(k: number) {
@@ -173,7 +190,7 @@ function tick(ts: number) {
     else if (holdStart === null && !needAttack) holdStart = t;
   } else {
     samples.push({ t, cents: null, dt });
-    $('sung').textContent = '—'; $('sungName').textContent = '\u00a0'; $('cents').textContent = '—'; $('cents').style.color = '';
+    $('sung').textContent = '—'; $('sungName').textContent = ''; $('cents').textContent = '—'; $('cents').style.color = '';
     $('mark').style.display = 'none';
     holdStart = null; needAttack = false;
   }
@@ -204,19 +221,21 @@ function drawGraph() {
   drawStrip($('overview'), 0, Math.max(6, end), 0, start);
   $('elapsed').textContent = fmt(end) + ' с';
 }
+/** Drawn in screen pixels, whatever size the layout has given to the graph. */
 function drawStrip(cv: HTMLCanvasElement, start: number, span: number, first: number, highlight = 0) {
-  const g = cv.getContext('2d')!, W = cv.width, H = cv.height, limit = tol();
+  const g = cv.getContext('2d')!, dpr = devicePixelRatio || 1, W = cv.width / dpr, H = cv.height / dpr, limit = tol();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, W, H);
-  const y = (c: number) => H / 2 - (Math.max(-100, Math.min(100, c)) / 100) * (H / 2 - 10);
+  const y = (c: number) => H / 2 - (Math.max(-100, Math.min(100, c)) / 100) * (H / 2 - 5);
   g.fillStyle = '#4fc04f22'; g.fillRect(0, y(limit), W, y(-limit) - y(limit));
   if (highlight > 0) {
     const x = highlight / span * W;
     g.fillStyle = '#ffffff10'; g.fillRect(x, 0, W - x, H);
-    g.fillStyle = '#ffffff66'; g.fillRect(x, 0, 2, H);
+    g.fillStyle = '#ffffff66'; g.fillRect(x, 0, 1, H);
   }
-  g.strokeStyle = '#2a3238'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+  g.strokeStyle = '#2a3238'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
   if (!samples.length) return;
-  g.lineWidth = 4; g.beginPath();
+  g.lineWidth = 2; g.beginPath();
   let prev: { t: number; cents: number } | null = null, color = '';
   for (let i = first; i < samples.length; i++) {
     const s = samples[i]!;
@@ -232,9 +251,17 @@ function drawStrip(cv: HTMLCanvasElement, start: number, span: number, first: nu
   g.stroke();
   if (prev && cv.id === 'graph') {
     g.fillStyle = color; g.beginPath();
-    g.arc(Math.min(W - 8, (prev.t - start) / span * W), y(prev.cents), 8, 0, 2 * Math.PI);
+    g.arc(Math.min(W - 4, (prev.t - start) / span * W), y(prev.cents), 4, 0, 2 * Math.PI);
     g.fill();
   }
+}
+/** The window was turned or resized, or the phrase above took another height. */
+function resized() {
+  for (const cv of [$('graph'), $('overview')] as HTMLCanvasElement[]) {
+    const dpr = devicePixelRatio || 1, w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (w && h && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; }
+  }
+  drawGraph();
 }
 
 let recording = false;
@@ -246,14 +273,16 @@ function setRecording(on: boolean) {
 async function startRecording() {
   $('start').disabled = true; // until the microphone answers
   try {
+    microphone(true);
     const c = await audio(), mic = $('mic').value;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('этот браузер не даёт доступ к микрофону, открой страницу в Safari или Chrome');
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(mic ? { deviceId: { exact: mic } } : {}) } });
     void listMics();
+    audio().catch(() => {}); // a phone may pause the sound while it turns the microphone on
     rate = c.sampleRate; analyser = c.createAnalyser(); analyser.fftSize = 4096;
     buf = new Float32Array(analyser.fftSize);
     c.createMediaStreamSource(stream).connect(analyser);
-  } catch (e) { alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
+  } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
   samples = []; best = 0; holdStart = null; lastTs = null; startedAt = performance.now();
   if (mode === 'song') loadPhrase(phraseIdx);
   setRecording(true);
@@ -264,6 +293,7 @@ export function stopRecording() {
   if (!recording) return;
   cancelAnimationFrame(raf);
   stream?.getTracks().forEach(t => t.stop());
+  microphone(false);
   setRecording(false);
   $('mark').style.display = 'none'; $('hold').textContent = '0,0';
 }
@@ -309,6 +339,18 @@ export function startTrainer(list: Choice[]) {
   updateZone();
   setSongs(list);
   setMode(mode);
-  if (innerWidth > 640) $('settings').open = true;
-  drawGraph();
+  settingsSheet();
+  const sizes = new ResizeObserver(resized);
+  sizes.observe($('graph')); sizes.observe($('overview'));
+  addEventListener('resize', () => { if (mode === 'song') fitPhrase(); });
+}
+/** Settings lie over the screen and move nothing; the sample can be played while they are open. */
+function settingsSheet() {
+  const sheet = $('settings') as HTMLDialogElement, opener = $('openSettings') as HTMLElement;
+  const close = () => { sheet.close(); opener.focus(); };
+  opener.onclick = () => { if (sheet.open) return close(); sheet.show(); opener.setAttribute('aria-expanded', 'true'); };
+  $('closeSettings').onclick = close;
+  sheet.onclose = () => opener.setAttribute('aria-expanded', 'false');
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet.open) close(); });
+  document.addEventListener('pointerdown', e => { if (sheet.open && !(e.target as Element).closest('#settings, #openSettings, .actionbar')) sheet.close(); });
 }

@@ -1,70 +1,32 @@
 // The whole path of two people on a phone, in real browsers, against the built server.
 //   npm run e2e [-- chromium|webkit] [--shots DIR]
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, webkit, type BrowserContext, type Page } from 'playwright';
 import { agentSite } from './agent-site.ts';
+import { launch } from './browser.ts';
+import { wav } from './mic.ts';
+import { startApp } from './start.ts';
 
-const freePort = () => new Promise<number>(done => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });
 const args = process.argv.slice(2), shotsAt = args.indexOf('--shots'), shots = shotsAt >= 0 ? args[shotsAt + 1]! : 'e2e/out';
 const engines = [chromium, webkit].filter(b => !args.some(a => a === 'chromium' || a === 'webkit') || args.includes(b.name()));
-const tmp = mkdtempSync(join(tmpdir(), 'htn-e2e-')), PORT = await freePort(), ORIGIN = `http://localhost:${PORT}`;
+const tmp = mkdtempSync(join(tmpdir(), 'htn-e2e-'));
 mkdirSync(shots, { recursive: true });
 
 const SONG = 'Название: Проба (альт)\n\n[Куплет]\nДо-ре-ми-фа\nC4 D4 E4 F4\n\nФа ми ре\nF4 E4 D4\n';
-/** Sung C4 D4 E4 F4 E4 D4 with short breaths, looped by the browser as the microphone. */
-function wav(): string {
-  const rate = 48000, seq = [60, 62, 64, 65, 65, 64, 62], out: number[] = [];
-  for (const m of seq) {
-    const f = 440 * 2 ** ((m - 69) / 12), n = rate * 0.85;
-    for (let i = 0; i < n; i++) { const t = i / rate, env = Math.min(1, i / 2000, (n - i) / 2000); out.push(env * (0.3 * Math.sin(2 * Math.PI * f * t) + 0.15 * Math.sin(4 * Math.PI * f * t) + 0.08 * Math.sin(6 * Math.PI * f * t))); }
-    for (let i = 0; i < rate * 0.2; i++) out.push(0);
-  }
-  const b = Buffer.alloc(44 + out.length * 2);
-  b.write('RIFF', 0); b.writeUInt32LE(36 + out.length * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(out.length * 2, 40);
-  out.forEach((v, i) => b.writeInt16LE(Math.round(v * 32000), 44 + i * 2));
-  const file = join(tmp, 'mic.wav'); writeFileSync(file, b); return file;
-}
-const mic = wav();
+const mic = wav(join(tmp, 'mic.wav'));
 
 async function scenario(engine: typeof chromium, width: number, height: number) {
-  const tag = `${engine.name()}-${width}x${height}`, db = join(tmp, tag + '.db'), env = { ...process.env, HTN_DB: db, HTN_PORT: String(PORT), HTN_ORIGIN: ORIGIN };
-  const invite = execFileSync('node', ['dist/server.mjs', 'invite-owner', 'Владелец'], { env, encoding: 'utf8' }).trim();
-  const server = spawn('node', ['dist/server.mjs'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const tag = `${engine.name()}-${width}x${height}`, { server, invite, origin: ORIGIN } = await startApp('dist', join(tmp, tag + '.db'));
   let log = ''; server.stdout.on('data', d => { log += d; });
-  while (!log.includes('started')) if (server.exitCode !== null) throw new Error('the server did not start'); else await new Promise(r => setTimeout(r, 50));
-  const browser = await engine.launch(engine === chromium ? { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${mic}`] } : {});
+  const browser = await launch(engine, mic);
   const problems: string[] = [];
   const device = async (size = { width, height }, extra: object = {}) => {
     const ctx: BrowserContext = await browser.newContext({ viewport: size, deviceScaleFactor: 2, isMobile: size.width < 600, hasTouch: size.width < 600, locale: 'ru-RU', ...extra });
     ctx.setDefaultTimeout(12_000);
-    // WebKit has no fake microphone, so the same recording is played into a media stream instead.
-    if (engine === webkit) await ctx.addInitScript(data => {
-      const get = async () => {
-        const c = new AudioContext(), src = c.createBufferSource(), to = c.createMediaStreamDestination();
-        await c.resume();
-        src.buffer = await c.decodeAudioData(Uint8Array.from(atob(data), x => x.charCodeAt(0)).buffer); src.loop = true; src.connect(to); src.start();
-        return to.stream;
-      };
-      Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: get, enumerateDevices: async () => [], addEventListener() {} } });
-    }, readFileSync(mic).toString('base64'));
-    // Everything on its way to the speakers also goes to an analyser the test can read.
-    await ctx.addInitScript(() => {
-      const connect = AudioNode.prototype.connect as any, taps = new WeakMap<BaseAudioContext, AnalyserNode>();
-      AudioNode.prototype.connect = function (this: AudioNode, to: any, ...rest: any[]) {
-        if (to instanceof AudioDestinationNode && to.context instanceof AudioContext) {
-          let tap = taps.get(to.context);
-          if (!tap) { tap = to.context.createAnalyser(); taps.set(to.context, tap); connect.call(tap, to); (window as any).__tap = tap; }
-          return connect.call(this, tap);
-        }
-        return connect.call(this, to, ...rest);
-      } as any;
-    });
     ctx.on('page', p => { p.on('pageerror', e => problems.push('pageerror ' + e.message)); p.on('console', m => { if (m.type() === 'error') problems.push('console ' + m.text()); }); });
     return ctx;
   };
@@ -179,20 +141,6 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await me.getByText('Проба (альт) · Куплет · фраза 1 из 2').waitFor();
     assert.ok(await me.locator('#start').evaluate(e => { const r = e.getBoundingClientRect(); return r.bottom <= innerHeight && r.top > 0; }), 'the main button is on the screen');
     await shot(me, '09-song');
-    // The three sounds, the held note and tapping a syllable, measured at the speakers' input.
-    const loud = () => me.evaluate(() => { const a = (window as any).__tap as AnalyserNode, b = new Float32Array(a.fftSize); a.getFloatTimeDomainData(b); return Math.sqrt(b.reduce((x, v) => x + v * v, 0) / b.length); });
-    await me.locator('#settings summary').click();
-    for (const [name, file] of [['tone', ''], ['piano', 'piano.mp3'], ['choir', 'choir.mp3']] as const) {
-      await Promise.all([file ? me.waitForResponse(r => r.url().endsWith('/sounds/' + file) && r.status() === 200) : null, me.locator('#sound').selectOption(name)]);
-      await me.waitForTimeout(file ? 1500 : 100);
-      await me.locator('#play').hover(); await me.mouse.down(); await me.waitForTimeout(1500);
-      const held = await loud(); await me.mouse.up(); await me.waitForTimeout(500); const after = await loud();
-      assert.ok(held > 0.01 && after < 0.002, `${name}: held ${held}, released ${after}`);
-    }
-    await me.locator('#sound').selectOption('tone'); await me.locator('#settings summary').click();
-    await me.locator('.chip').nth(2).click();
-    assert.equal(await me.locator('.chip.skip').count(), 2); await me.locator('.chip').nth(0).click(); assert.equal(await me.locator('.chip.skip').count(), 0);
-    step('tone, piano and choir sound while held; a syllable can be tapped');
     await me.locator('#start').click();
     await me.locator('.chip.done').nth(1).waitFor({ timeout: 20_000 });
     assert.equal(await me.locator('#start').innerText(), 'Стоп');
@@ -281,5 +229,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     console.error(tag, 'console:', problems); throw e;
   } finally { await browser.close(); if (server.exitCode === null) { server.kill(); await new Promise(r => server.on('exit', r)); } }
 }
-try { for (const engine of engines) for (const [w, h] of ([[390, 844], [375, 641]] as const).filter(([w]) => !args.includes('390') && !args.includes('375') || args.includes(String(w)))) await scenario(engine, w, h); }
-finally { rmSync(tmp, { recursive: true, force: true }); }
+const sizes = ([[390, 844], [375, 641]] as const).filter(([w]) => !args.includes('390') && !args.includes('375') || args.includes(String(w)));
+const results = await Promise.allSettled(engines.flatMap(engine => sizes.map(([w, h]) => scenario(engine, w, h))));
+rmSync(tmp, { recursive: true, force: true });
+for (const r of results) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1; }
