@@ -1,16 +1,16 @@
 // The trainer itself: look and behaviour are those of the original single-page version.
 import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
+import { nameOf, neighbours } from './names.ts';
 import { detectPitch } from './pitch.ts';
 import { Quiet } from './quiet.ts';
 import { audio, chooseSound, holdButton, hush, microphone, playNotes, sounding } from './sound.ts';
 import { $ as byId } from './ui.ts';
 
 const $ = (id: string) => byId<any>(id);
-const NAMES = ['До', 'До♯', 'Ре', 'Ре♯', 'Ми', 'Фа', 'Фа♯', 'Соль', 'Соль♯', 'Ля', 'Ля♯', 'Си'];
 // Russian names spell the octave out: "Ля♯ 3" reads as the third octave, while A#3 is the small one.
 const OCTAVES: Record<number, string> = { 1: 'контроктавы', 2: 'большой', 3: 'малой', 4: 'первой', 5: 'второй', 6: 'третьей' };
 const midiFreq = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
-const ruName = (m: number) => `${NAMES[((m % 12) + 12) % 12]} ${OCTAVES[Math.floor(m / 12) - 1] || ''}`.trim();
+const ruName = (m: number) => `${nameOf(m)} ${OCTAVES[Math.floor(m / 12) - 1] || ''}`.trim();
 const fmt = (x: number, d = 1) => x.toFixed(d).replace('.', ',');
 
 export type Choice = { id: string; shelf: string; song: Song };
@@ -86,6 +86,16 @@ function showPlace() {
   const song = mode === 'song', folded = $('choose').hidden;
   $('songPart').textContent = song ? `${current.song.title} · ${PHRASES[phraseIdx]!.section}` : folded ? `Нота: ${$('note').selectedOptions[0].text}` : 'Свернуть';
   $('songPlace').textContent = song ? ` · фраза ${phraseIdx + 1} из ${PHRASES.length}` : '';
+  showScale();
+}
+/** Under the coloured scale: the note measured now and the keys a semitone away, where the scale ends. */
+let scaled = -1;
+function showScale() {
+  const m = tail?.midi ?? target();
+  if (m === scaled) return;
+  scaled = m;
+  [$('scaleBelow').textContent, $('scaleAbove').textContent] = neighbours(m);
+  $('scaleNote').textContent = nameOf(m);
 }
 function fold(yes: boolean) {
   $('choose').hidden = yes; $('songTitle').setAttribute('aria-expanded', String(!yes));
@@ -233,6 +243,7 @@ function tick(ts: number) {
     $('mark').style.display = 'none';
     holdStart = null; needAttack = false; tail = null;
   }
+  showScale();
   const since = tail ? tail.since : holdStart, hold = since === null ? 0 : t - since;
   if (mode === 'song' && noteIdx < PHRASES[phraseIdx]!.notes.length) {
     noteStartedAt = noteStartedAt ?? ts;
@@ -347,6 +358,7 @@ export function stopRecording() {
   microphone(false);
   setRecording(false);
   $('mark').style.display = 'none'; $('hold').textContent = '0,0';
+  tail = null; showScale();
 }
 
 export function startTrainer(list: Choice[]) {
@@ -372,7 +384,7 @@ export function startTrainer(list: Choice[]) {
   $('skipNote').onclick = () => { if (noteIdx < PHRASES[phraseIdx]!.notes.length) { lastTs = lastTs ?? performance.now(); noteStartedAt = noteStartedAt ?? lastTs; noteDone(true); } };
   $('mic').onchange = () => localStorage.setItem('sustain-mic', $('mic').value);
   $('tol').oninput = () => { localStorage.setItem('sustain-tol', String(tol())); updateZone(); drawGraph(); };
-  $('note').onchange = () => localStorage.setItem('sustain-note', $('note').value);
+  $('note').onchange = () => { localStorage.setItem('sustain-note', $('note').value); showScale(); };
   const sounds = $('sound') as HTMLSelectElement;
   sounds.value = localStorage.getItem('sustain-sound') || 'tone';
   if (!sounds.value) sounds.value = 'tone';

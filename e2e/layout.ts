@@ -54,6 +54,8 @@ function wrong(): string[] {
       if (e.matches('button, select') && at && at !== e && at !== chips && !e.contains(at)) out.push(`${name(e)} is covered by ${name(at)}`);
     }
   }
+  const captions = [...root.querySelectorAll<HTMLElement>('.scale span')].map(e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); });
+  captions.forEach((r, i) => { if (!r.width) out.push('an empty caption under the scale'); if (i && r.left < captions[i - 1]!.right + 4) out.push('captions under the scale run into one another'); });
   const words = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   while (words.nextNode()) {
     const p = words.currentNode.parentElement!;
