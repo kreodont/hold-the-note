@@ -1,0 +1,20 @@
+[Unit]
+Description=Daily copy of the Hold the note database
+
+[Service]
+Type=oneshot
+User=hold-the-note
+Group=hold-the-note
+EnvironmentFile=/etc/hold-the-note.env
+Environment=NODE_NO_WARNINGS=1
+ExecStart=/opt/hold-the-note/current/backup.sh
+Nice=15
+MemoryMax=200M
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateNetwork=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hold-the-note
+CapabilityBoundingSet=

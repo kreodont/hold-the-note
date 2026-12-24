@@ -1,0 +1,13 @@
+# Same on every machine.
+PORT=8791
+NODE_VERSION=24.24.0
+NODE_SHA_x64=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+NODE_SHA_arm64=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31
+APP=/opt/hold-the-note
+STATE=/var/lib/hold-the-note
+SAVED=/var/backups/hold-the-note
+SITE=/etc/nginx/sites-available/hold-the-note
+LINK=/etc/nginx/sites-enabled/hold-the-note
+CERTBOT=/opt/certbot/bin/certbot
+WEBROOT=/var/www/certbot
+NEED_FREE_MB=350

@@ -108,7 +108,8 @@ async function enterWithKey(secret: string, sure = false) {
 store.onChange(() => { setSongs(choices()); redrawLibrary(); });
 $('openLibrary').addEventListener('click', () => go('library'));
 addEventListener('popstate', e => { void render((e.state as { to?: string } | null)?.to ?? 'sing'); });
-addEventListener('hashchange', () => { useHash(location.hash.slice(1)); });
+// A link pasted into the address bar makes a history entry without our state; going back does not.
+addEventListener('hashchange', () => { if (!history.state) useHash(location.hash.slice(1)); });
 addEventListener('online', () => { void store.sync(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && account) void store.sync(); });
 // While the list is open, a song added by the agent on the computer appears here by itself.

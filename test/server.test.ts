@@ -123,3 +123,10 @@ test('OAuth: refresh rotates, forgives a lost answer, punishes later reuse', asy
   assert.equal((await refresh(tokens.refresh_token)).json.error, 'invalid_grant');
   assert.equal((await s.call('POST', '/mcp', one.json.access_token, {})).status, 401);
 });
+
+test('a library has a size limit, which keeps the server small', async () => {
+  const me = await s.join('Участник 9'), blob = 'AQ' + 'A'.repeat(179_998);
+  const results: number[] = [];
+  for (let i = 0; i < 7; i++) results.push((await s.call('PUT', `/api/songs/${newId()}`, me.auth, { base: 0, op: newId(), blob })).status);
+  assert.deepEqual(results, [...Array(5).fill(200), 409, 409]);
+});

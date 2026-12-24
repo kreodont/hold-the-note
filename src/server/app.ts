@@ -110,7 +110,7 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
     ['GET', /^\/api\/me$/, '/api/me', signedIn(u => ({ label: u.label, owner: !!u.is_owner }))],
     ['POST', /^\/api\/rotate$/, '/api/rotate', signedIn(async (u, c) => {
       // New key: everything sealed with the old one is replaced in a single step, or nothing is.
-      const b = await readJson(c.req, 16 * 1024 * 1024), authHash = await sha256(field.token(b.auth));
+      const b = await readJson(c.req, 4 * 1024 * 1024), authHash = await sha256(field.token(b.auth));
       const songs = field.list(b.songs, QUOTA.songs).map(s => ({ id: field.id(s.id), version: field.integer(s.version), blob: field.blob(s.blob) }));
       const shares = field.list(b.shares, QUOTA.shares).map(s => ({ id: field.id(s.id), note: field.blob(s.note) }));
       const groups = field.list(b.groups, 1000).map(g => ({ id: field.id(g.id), key: field.blob(g.group_key) }));

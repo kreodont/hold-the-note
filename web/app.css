@@ -97,3 +97,5 @@ ol.steps li { margin:4px 0; }
 textarea { min-height:46vh; font:16px/1.55 ui-monospace, Menlo, monospace; resize:vertical; white-space:pre; overflow-x:auto; }
 pre { margin:8px 0; padding:10px; font:13px/1.5 ui-monospace, Menlo, monospace; background:#0b0f12; border:1px solid var(--line); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .mistakes { margin:8px 0; padding-left:18px; color:var(--warn); }
+#view summary { min-height: 40px; line-height: 40px; }
+a { color: #9fe0a8; }

@@ -8,3 +8,4 @@ test/private/
 *.m4a
 *.wav
 private-songs*.json
+deploy/config.sh

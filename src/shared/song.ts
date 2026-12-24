@@ -106,7 +106,7 @@ export function parseSong(text: unknown): Parsed {
       if (words.list[0] === '~') fail(n, 'знак ~ тянет предыдущий слог, с него нельзя начать фразу.');
       return;
     }
-    const notes = tokens(line).map((token): Note => {
+    const written = tokens(line), notes = written.map((token): Note => {
       const [pitch = '', length] = token.split(/:(.*)/s), midi = parseNote(pitch), beats = length === undefined ? 1 : Number(length.replace(',', '.'));
       if (midi === null) fail(n, `не понимаю ноту «${token.slice(0, 20)}». Нужна латинская буква C D E F G A B, при необходимости # или b, и номер октавы: C4, F#3, Bb4. C4 это до первой октавы, си пишется B.`);
       else if (midi < LIMITS.lowest || midi > LIMITS.highest) fail(n, `нота ${token} вне диапазона ${latin(LIMITS.lowest)}…${latin(LIMITS.highest)}.`);
@@ -116,7 +116,7 @@ export function parseSong(text: unknown): Parsed {
     if (words) {
       const list = (words as { list: string[] }).list;
       if (list.length !== notes.length) {
-        const pairs = Array.from({ length: Math.max(list.length, notes.length) }, (_, i) => `${list[i] ?? '?'}=${notes[i] ? latin(notes[i]!.midi) : '?'}`).slice(0, 40).join(' ');
+        const pairs = Array.from({ length: Math.max(list.length, notes.length) }, (_, i) => `${list[i] ?? '?'}=${written[i]?.slice(0, 8) ?? '?'}`).slice(0, 40).join(' ');
         fail(n, `${plural(list.length, 'слог', 'слога', 'слогов')} и ${plural(notes.length, 'нота', 'ноты', 'нот')}, а должно быть поровну. Сейчас выходит: ${pairs}. Если слог тянется на несколько нот, поставь за ним ~ на каждую лишнюю ноту.`);
       }
       notes.forEach((note, i) => { note.syllable = list[i] ?? ''; });

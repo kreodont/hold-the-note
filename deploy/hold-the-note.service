@@ -1,0 +1,51 @@
+[Unit]
+Description=Hold the note, a vocal trainer with personal songs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hold-the-note
+Group=hold-the-note
+EnvironmentFile=/etc/hold-the-note.env
+Environment=NODE_NO_WARNINGS=1
+ExecStart=/opt/hold-the-note/node --max-old-space-size=128 /opt/hold-the-note/current/server.mjs
+Restart=always
+RestartSec=3
+UMask=0077
+StateDirectory=hold-the-note
+StateDirectoryMode=0700
+
+# If memory runs short, this service is stopped first and its neighbours stay.
+MemoryHigh=200M
+MemoryMax=256M
+MemorySwapMax=0
+OOMScoreAdjust=500
+CPUWeight=50
+TasksMax=64
+
+# MemoryDenyWriteExecute cannot be used: the JavaScript engine compiles code in memory.
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

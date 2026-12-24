@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily copy of the Hold the note database
+
+[Timer]
+OnCalendar=*-*-* 02:40:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

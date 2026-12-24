@@ -2,7 +2,9 @@ import type { Db } from './db.ts';
 import { Refusal } from './http.ts';
 
 // The only place that reads or writes songs and shares. Every statement is bound to a user id.
-export const QUOTA = { songs: 300, bytes: 12 * 1024 * 1024, shares: 200, groups: 20, members: 200, groupSongs: 200 };
+// A real song takes 2..5 KB sealed. The library is sent whole, so its limit also bounds the memory of
+// the process: 30 people reading full libraries at once must fit (see docs/SECURITY.md).
+export const QUOTA = { songs: 300, bytes: 1024 * 1024, shares: 200, groups: 20, members: 200, groupSongs: 200 };
 export type SongRow = { id: string; version: number; updated_at: number; blob: string };
 
 export class Library {
@@ -56,7 +58,8 @@ export class Library {
       if (!this.isMember(user, group)) throw new Refusal(404, 'not_found');
       const now = this.#db.get<{ user_id: number | null }>('SELECT user_id FROM group_songs WHERE group_id = ? AND id = ?', group, id);
       if (now && now.user_id !== user) throw new Refusal(403, 'not_yours');
-      if (!now && this.#db.get<{ n: number }>('SELECT count(*) n FROM group_songs WHERE group_id = ?', group)!.n >= QUOTA.groupSongs) throw new Refusal(409, 'library_full');
+      const used = this.#db.get<{ n: number; bytes: number }>('SELECT count(*) n, coalesce(sum(length(blob)), 0) bytes FROM group_songs WHERE group_id = ? AND id <> ?', group, id)!;
+      if (used.n >= QUOTA.groupSongs || used.bytes + blob.length > QUOTA.bytes) throw new Refusal(409, 'library_full');
       this.#db.run('INSERT INTO group_songs VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET blob = excluded.blob, updated_at = excluded.updated_at', group, id, user, blob, Date.now());
     });
   }

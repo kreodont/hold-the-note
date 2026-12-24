@@ -38,5 +38,5 @@ if (command === 'invite-owner') {
   server.listen(port, env.HTN_HOST ?? '127.0.0.1', () => console.log(JSON.stringify({ at: new Date().toISOString(), started: origin })));
   const stop = () => { server.close(() => { db.close(); process.exit(0); }); server.closeIdleConnections(); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
-  process.on('uncaughtException', e => { console.error(JSON.stringify({ at: new Date().toISOString(), failure: `fatal:${e.name}` })); process.exit(1); });
+  process.on('uncaughtException', e => { console.error(JSON.stringify({ at: new Date().toISOString(), failure: `fatal:${(e as { code?: string }).code ?? e.name}` })); process.exit(1); });
 }

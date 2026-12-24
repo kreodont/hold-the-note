@@ -18,7 +18,7 @@ const FORMAT = `A song is plain text:
 Сдвиг: <optional whole number of semitones -12..2, the singer's default transposition>
 
 [<section, e.g. Куплет 1>]
-<words of one phrase, split into sung syllables with hyphens>
+<words of one phrase: spaces between words, hyphens only between the syllables of one word>
 <the same number of notes, separated by spaces>
 
 <next phrase: words, then notes>
@@ -31,6 +31,7 @@ Example:
 C4 C4 C4 F4 F4 F4 C4 C4 C4 C4
 
 Rules:
+- Keep words apart: "Во по-ле бе-рё-за", never "Во-по-ле-бе-рё-за".
 - One phrase is one breath, usually 3 to 14 notes.
 - The first syllable is sung on the first note, the second on the second, and so on; count both lines, they must match.
 - Split by how it is sung, one vowel per syllable.
