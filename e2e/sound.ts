@@ -12,15 +12,24 @@ import { startApp } from './start.ts';
 const engines = [chromium, webkit].filter(b => !process.argv.some(a => a === 'chromium' || a === 'webkit') || process.argv.includes(b.name()));
 const tmp = mkdtempSync(join(tmpdir(), 'htn-sound-')), mic = wav(join(tmp, 'mic.wav'));
 
+type Phone = { iphone?: boolean; refuse?: boolean; slow?: boolean };
 /** Writes down, in order, what the page asks of the browser; `iphone` adds navigator.audioSession. */
-function spy({ iphone, refuse }: { iphone: boolean; refuse: boolean }) {
-  const calls: string[] = [], w = window as any; w.calls = calls;
+function spy({ iphone, refuse, slow }: Phone) {
+  const calls: string[] = [], w = window as any; w.calls = calls; w.ears = [];
   const connect = AudioNode.prototype.connect as any;
   AudioNode.prototype.connect = function (this: AudioNode, to: any, ...rest: any[]) {
-    if (to instanceof AudioDestinationNode && to.context instanceof AudioContext) calls.push('sound');
+    if (to instanceof AudioDestinationNode && to.context instanceof AudioContext) {
+      calls.push('sound');
+      const ear = to.context.createAnalyser(); connect.call(this, ear); w.ears.push(ear); // each note separately
+    }
     return connect.call(this, to, ...rest);
   } as any;
   if (iphone) { let type = 'auto'; Object.defineProperty(navigator, 'audioSession', { value: { get type() { return type; }, set type(v) { type = v; calls.push(v); } } }); }
+  if (slow) { // sound is not allowed until the test sets window.allowed
+    const state = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'state')!.get!, resume = AudioContext.prototype.resume;
+    Object.defineProperty(AudioContext.prototype, 'state', { get() { return w.allowed ? state.call(this) : 'suspended'; } });
+    AudioContext.prototype.resume = async function () { while (!w.allowed) await new Promise(d => setTimeout(d, 20)); return resume.call(this); };
+  }
   const media = navigator.mediaDevices, get = media.getUserMedia.bind(media);
   media.getUserMedia = async (c: any) => {
     calls.push('microphone');
@@ -37,10 +46,25 @@ const loud = (p: Page) => p.evaluate(() => {
   return level(w.__tap);
 });
 
+/** Which notes sound (by the order they were started) from now on, and the sharpest step in the sum: a click. */
+const listen = (p: Page, ms: number) => p.evaluate(ms => new Promise<{ heard: number[]; most: number; step: number }>(done => {
+  const w = window as any, heard = new Set<number>(), until = performance.now() + ms; let most = 0, step = 0;
+  const read = (a: AnalyserNode) => { const b = new Float32Array(a.fftSize); a.getFloatTimeDomainData(b); return b; };
+  const look = () => {
+    const now = (w.ears as AnalyserNode[]).flatMap((e, i) => read(e).slice(-256).some(v => Math.abs(v) > 1e-3) ? [i] : []);
+    now.forEach(i => heard.add(i)); most = Math.max(most, now.length);
+    const all = read(w.__tap); for (let i = 1; i < all.length; i++) step = Math.max(step, Math.abs(all[i]! - all[i - 1]!));
+    if (performance.now() < until) requestAnimationFrame(look); else done({ heard: [...heard], most, step });
+  };
+  look();
+}), ms);
+const started = (p: Page) => p.evaluate(() => (window as any).ears.length as number);
+const waitSound = (p: Page) => p.waitForFunction(() => (window as any).ears.some((a: AnalyserNode) => { const b = new Float32Array(256); a.getFloatTimeDomainData(b); return b.some(v => Math.abs(v) > 0.02); }));
+
 async function run(engine: typeof chromium) {
   const { server, origin } = await startApp('dist', join(tmp, engine.name() + '.db')), step = (s: string) => console.log(`${engine.name()}: ${s}`);
   const browser = await launch(engine, mic);
-  const open = async (what: { iphone: boolean; refuse: boolean }) => {
+  const open = async (what: Phone) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true }); ctx.setDefaultTimeout(15_000);
     await ctx.addInitScript(spy, what);
     const p = await ctx.newPage(); await p.goto(origin); await p.locator('#modeSong').tap();
@@ -61,7 +85,7 @@ async function run(engine: typeof chromium) {
   const part = async (what: Parameters<typeof open>[0], work: (p: Page) => Promise<void>) => { const p = await open(what); try { await work(p); } finally { await p.context().close(); } };
   try {
     await Promise.all([
-      part({ iphone: false, refuse: false }, async p => {
+      part({}, async p => {
         for (const sound of ['tone', 'piano', 'choir']) {
           await p.locator('#openSettings').tap();
           await Promise.all([sound === 'tone' ? null : p.waitForResponse(r => r.url().endsWith(`/sounds/${sound}.mp3`) && r.ok()), p.locator('#sound').selectOption(sound)]);
@@ -75,7 +99,7 @@ async function run(engine: typeof chromium) {
         const lift = await finger(p); await p.waitForTimeout(600); assert.ok(await loud(p) > 0.01, 'silent offline'); await lift();
         step('tone, piano and choir sound while a finger holds the button, also offline on an open page');
       }),
-      part({ iphone: false, refuse: false }, async p => {
+      part({}, async p => {
         // The voice sings C4 while the sample of the same C4 is held; the phrase begins with three C4.
         await p.locator('#start').tap(); await p.locator('#start.recording').waitFor();
         const lift = await finger(p); await p.waitForTimeout(200); await calls(p);
@@ -90,7 +114,41 @@ async function run(engine: typeof chromium) {
         await p.locator('#start').tap();
         step('singing together with the held sample counts, the sample goes on when the syllable changes; skipped syllables do not look sung');
       }),
-      part({ iphone: true, refuse: false }, async p => {
+      ...['tone', 'choir'].map(sound => part({}, async p => {
+        if (sound !== 'tone') { await p.locator('#openSettings').tap(); await Promise.all([p.waitForResponse(r => r.url().endsWith(`/sounds/${sound}.mp3`)), p.locator('#sound').selectOption(sound)]); await p.locator('#closeSettings').tap(); await p.waitForTimeout(1000); }
+        await p.evaluate(() => { const n = document.getElementById('need') as HTMLSelectElement; n.value = '1'; });
+        const press = { note: '#play', phrase: '#playPhrase' };
+        for (const [a, b] of [['note', 'note'], ['phrase', 'phrase'], ['note', 'phrase'], ['phrase', 'note']] as const) {
+          await p.locator(press[a]).tap(); await waitSound(p);
+          const old = await started(p), change = listen(p, 400);
+          await p.locator(press[b]).tap();
+          if (sound === 'tone') assert.ok((await change).step < 0.03, `${a}, ${b}: a click of ${(await change).step}`); else await change;
+          const { heard, most } = await listen(p, 1700); // long enough for the next note of the old phrase
+          assert.ok(heard.length && heard.every(i => i >= old) && most === 1, `${sound}, ${a}, ${b}: started ${old}, then heard ${heard}, ${most} at once`);
+        }
+        const other = { 'another phrase': () => p.locator('#nextPhrase').tap(), 'another mode': () => p.locator('#modeNote').tap(), 'another sound': async () => { await p.locator('#sound').evaluate(e => { (e as HTMLSelectElement).value = 'piano'; e.dispatchEvent(new Event('change')); }); } };
+        for (const [what, change] of Object.entries(other)) {
+          await p.locator('#modeSong').tap(); await p.locator('#playPhrase').tap(); await waitSound(p);
+          await change(); await p.waitForTimeout(150);
+          assert.deepEqual((await listen(p, 1500)).heard, [], `${sound}: still sounds after ${what}`);
+        }
+        await p.locator('#modeSong').tap(); await p.locator('#playPhrase').tap(); await waitSound(p);
+        await p.locator('#start').tap(); await p.locator('#start.recording').waitFor();
+        assert.ok((await listen(p, 1500)).heard.length > 0, 'starting to sing must not stop the sample of the phrase');
+        step(`${sound}: only the last sample is heard whatever was pressed before${sound === 'tone' ? ', no clicks' : ''}; another phrase, mode or sound stops it`);
+      })),
+      part({ slow: true }, async p => {
+        // The phone allows sound late and the piano loads slowly: what was pressed first must not come up afterwards.
+        await p.route('**/sounds/piano.mp3', async r => { await new Promise(d => setTimeout(d, 1500)); await r.continue(); });
+        await p.locator('#sound').evaluate(e => { (e as HTMLSelectElement).value = 'piano'; e.dispatchEvent(new Event('change')); });
+        await p.locator('#play').dispatchEvent('click', { detail: 0 }); await p.locator('#play').dispatchEvent('click', { detail: 0 }); await p.locator('#playPhrase').dispatchEvent('click');
+        await p.evaluate(() => { (window as any).allowed = true; }); await waitSound(p);
+        const { heard, most } = await listen(p, 3000);
+        assert.equal(await started(p), await p.locator('.chip').count(), 'only the notes of the phrase were started');
+        assert.ok(heard.length > 1 && most === 1);
+        step('a sample still waiting to start is dropped by the next press');
+      }),
+      part({ iphone: true }, async p => {
         await calls(p);
         const note = async (n: number) => { const lift = await finger(p); await p.waitForFunction(n => (window as any).calls.filter((c: string) => c === 'sound').length === n, n); await lift(); };
         await note(1);

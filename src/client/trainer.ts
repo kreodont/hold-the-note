@@ -1,7 +1,7 @@
 // The trainer itself: look and behaviour are those of the original single-page version.
 import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
 import { detectPitch } from './pitch.ts';
-import { audio, chooseSound, cutNote, holdButton, microphone, startVoice } from './sound.ts';
+import { audio, chooseSound, holdButton, hush, microphone, playNotes } from './sound.ts';
 import { $ as byId } from './ui.ts';
 
 const $ = (id: string) => byId<any>(id);
@@ -43,6 +43,7 @@ export function setSongs(list: Choice[]) {
   if (mode === 'song') loadPhrase(phraseIdx);
 }
 function selectSong(id: string, remember = true) {
+  hush();
   current = choices.find(c => c.id === id) ?? choices[0]!;
   $('song').value = current.id;
   if (remember) localStorage.setItem('sustain-song', current.id);
@@ -65,14 +66,28 @@ export function singSong(id: string) {
 }
 
 function setMode(m: string) {
+  if (m !== mode) hush();
   mode = m; localStorage.setItem('sustain-mode', m);
   $('modeNote').classList.toggle('on', m === 'note'); $('modeSong').classList.toggle('on', m === 'song');
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach(el => { el.hidden = el.dataset.mode !== m; });
-  if (m === 'song') { loadPhrase(phraseIdx); fitPhrase(); }
+  if (m === 'song') { loadPhrase(phraseIdx); fitPhrase(); } else showPlace();
+}
+/** The line under the choice names what is chosen, and folds or unfolds the choice itself. */
+function showPlace() {
+  const song = mode === 'song', folded = $('choose').hidden;
+  $('songPart').textContent = song ? `${current.song.title} · ${PHRASES[phraseIdx]!.section}` : folded ? `Нота: ${$('note').selectedOptions[0].text}` : 'Свернуть';
+  $('songPlace').textContent = song ? ` · фраза ${phraseIdx + 1} из ${PHRASES.length}` : '';
+}
+function fold(yes: boolean) {
+  $('choose').hidden = yes; $('songTitle').setAttribute('aria-expanded', String(!yes));
+  showPlace();
+  if (mode === 'song') fitPhrase();
 }
 function loadPhrase(n: number) {
   clearTimeout(advanceTimer);
-  phraseIdx = Math.max(0, Math.min(PHRASES.length - 1, n));
+  n = Math.max(0, Math.min(PHRASES.length - 1, n));
+  if (n !== phraseIdx) hush(); // the same phrase from the start may be sung along with its sample
+  phraseIdx = n;
   localStorage.setItem(songKey('sustain-phrase'), String(phraseIdx));
   $('phrase').value = phraseIdx;
   noteIdx = 0; phraseLog = []; holdStart = null; needAttack = false; noteStartedAt = null;
@@ -81,7 +96,7 @@ function loadPhrase(n: number) {
 }
 function renderPhrase() {
   const p = PHRASES[phraseIdx]!;
-  $('songTitle').textContent = `${current.song.title} · ${p.section} · фраза ${phraseIdx + 1} из ${PHRASES.length}`;
+  showPlace();
   $('lyric').textContent = p.text; $('lyric').hidden = !p.text;
   // Chips are rebuilt only for another phrase or key, so a tap or keyboard focus survives a note change.
   const labels = p.notes.map(m => latin(m + shift())), key = JSON.stringify([current.id, phraseIdx, labels, p.syl]);
@@ -289,7 +304,7 @@ async function startRecording() {
   raf = requestAnimationFrame(tick);
 }
 export function stopRecording() {
-  cutNote();
+  hush();
   if (!recording) return;
   cancelAnimationFrame(raf);
   stream?.getTracks().forEach(t => t.stop());
@@ -328,17 +343,15 @@ export function startTrainer(list: Choice[]) {
   sounds.onchange = () => { localStorage.setItem('sustain-sound', sounds.value); chooseSound(sounds.value); };
   chooseSound(sounds.value);
   holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }));
-  $('playPhrase').onclick = async () => {
-    const c = await audio(), p = PHRASES[phraseIdx]!;
-    let at = c.currentTime + 0.05;
-    p.notes.forEach((m, k) => { const len = sampleDuration() * p.beats[k]!; startVoice(c, m + shift(), at).end(at + len); at += len + 0.05; }); // a short gap for repeated notes
-  };
+  $('playPhrase').onclick = () => { const p = PHRASES[phraseIdx]!; void playNotes(p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! }))); };
   $('start').onclick = () => recording ? stopRecording() : startRecording();
   navigator.mediaDevices?.addEventListener?.('devicechange', listMics);
   void listMics();
   updateZone();
   setSongs(list);
   setMode(mode);
+  fold(localStorage.getItem('sustain-folded') === '1');
+  $('songTitle').onclick = () => { fold(!$('choose').hidden); localStorage.setItem('sustain-folded', $('choose').hidden ? '1' : '0'); };
   settingsSheet();
   const sizes = new ResizeObserver(resized);
   sizes.observe($('graph')); sizes.observe($('overview'));

@@ -32,14 +32,19 @@ function wrong(): string[] {
   if (page.scrollHeight > H || page.scrollWidth > W) out.push(`the page is ${page.scrollWidth}x${page.scrollHeight}`);
   scrollTo(0, 50); if (scrollY) out.push('the page scrolls'); scrollTo(0, 0);
   const name = (e: Element) => e.id || e.className || e.tagName, chips = document.getElementById('chips')!, box = chips.getBoundingClientRect();
+  const folded = document.getElementById('choose')!.hidden;
   const shown = [...root.querySelectorAll<HTMLElement>('button, select, canvas, #needle, .scale, .big, .cap, .sub, .plot-title, #lyric')].filter(e => e.offsetParent && !e.closest('#settings'));
-  for (const id of ['modeNote', 'modeSong', 'openLibrary', 'openSettings', 'sung', 'cents', 'hold', 'needle', 'graph', 'overview', 'rTotal', 'rIn', 'rBest', 'rDev', 'play', 'start'])
+  for (const id of ['modeNote', 'modeSong', 'openLibrary', folded ? 'songTitle' : 'openSettings', 'songTitle', 'sung', 'cents', 'hold', 'needle', 'graph', 'overview', 'rTotal', 'rIn', 'rBest', 'rDev', 'play', 'start'])
     if (!shown.some(e => e.id === id)) out.push(`${id} is not shown`);
   for (const e of shown) {
     const r = e.getBoundingClientRect(), chip = chips.contains(e);
     if (chip && !e.matches('.chip.now')) { if (e.matches('button') && r.height < 40) out.push(`chip is ${r.height}px high`); continue; }
     if (r.top < 0 || r.left < 0 || r.bottom > H + 0.5 || r.right > W + 0.5) out.push(`${name(e)} is outside the screen`);
-    if (e.matches('button, select') && r.height < 40) out.push(`${name(e)} is ${r.height}px high`);
+    if (e.id === 'songTitle') { // a thin line, but the finger must hit it 40px high
+      let from = r.top, to = r.bottom; const hit = (y: number) => e.contains(document.elementFromPoint(r.left + r.width / 2, y));
+      while (hit(from - 1)) from--; while (hit(to + 1)) to++;
+      if (to - from < 38) out.push(`the title can be hit only ${to - from}px high`);
+    } else if (e.matches('button, select') && r.height < 40) out.push(`${name(e)} is ${r.height}px high`);
     if (e.matches('canvas') && r.height < 24) out.push(`${name(e)} is ${r.height}px high`);
     if (chip && (r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5)) out.push('the current syllable is hidden');
     if (e.matches('button') && e.scrollWidth > e.clientWidth + 1) out.push(`${name(e)}: the words do not fit`);
@@ -55,17 +60,20 @@ function wrong(): string[] {
     const p = words.currentNode.parentElement!;
     if (words.currentNode.textContent!.trim() && p.offsetParent && parseFloat(getComputedStyle(p).fontSize) < 12) out.push(`${name(p)}: letters smaller than 12px`);
   }
+  if (chips.childElementCount && chips.childElementCount <= 12 && chips.offsetParent && chips.scrollHeight > chips.clientHeight + 1) out.push('a phrase of a dozen syllables scrolls');
   // Panels must not run into one another.
   const boxes = [...root.querySelectorAll<HTMLElement>('.side > *')].filter(e => e.offsetParent);
   boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => {
     const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
     if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${name(a)} runs into ${name(b)}`);
-    if (a.scrollHeight > a.clientHeight + 2) out.push(`${name(a)}: ${a.scrollHeight - a.clientHeight}px cut off`);
+    if (a.id !== 'songTitle' && a.scrollHeight > a.clientHeight + 2) out.push(`${name(a)}: ${a.scrollHeight - a.clientHeight}px cut off`);
   }));
   return [...new Set(out)];
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'htn-layout-')), mic = wav(join(tmp, 'mic.wav'));
+/** On a phone held upright the graphs share the column with the choice. */
+const upright = (tag: string) => { const [w, h] = tag.split('x').map(Number); return w! < h!; };
 mkdirSync(shots, { recursive: true });
 async function run(engine: typeof chromium) {
   const { server, invite } = await startApp(dist, join(tmp, engine.name() + '.db'));
@@ -117,6 +125,15 @@ async function run(engine: typeof chromium) {
         await me.locator('#start').click();
       }
       if (look) continue;
+      // Folded: only the line is left, the phrase buttons work, the graphs and syllables get the height; it is remembered.
+      const share = () => me.evaluate(() => ['graph', 'chips'].map(id => document.getElementById(id)!.getBoundingClientRect().height).reduce((a, b) => a + b)), full = await share();
+      await me.locator('#songTitle').click(); await me.locator('#song').waitFor({ state: 'hidden' });
+      await check(`${tag}-folded`);
+      if (await share() < full || (upright(tag) && await share() < full + 10)) failures.push(`${tag}: folding gave ${await share() - full}px`);
+      await me.locator('#nextPhrase').click(); await me.getByText('фраза 2 из 2').waitFor(); await me.locator('#prevPhrase').click(); await me.getByText('фраза 1 из 2').waitFor();
+      await me.locator('#modeNote').click(); await me.getByText('Нота: Ля малой (A3)').waitFor(); await check(`${tag}-folded-note`);
+      if (await me.evaluate(() => localStorage.getItem('sustain-folded')) !== '1') failures.push(`${tag}: folding is not remembered`);
+      await me.locator('#songTitle').click(); await me.locator('#note').waitFor(); await me.locator('#modeSong').click();
       // Settings lie over the screen, leave the sample button free and move nothing.
       const place = () => me.locator('#graph').evaluate(e => JSON.stringify(e.getBoundingClientRect())), before = await place();
       await me.locator('#openSettings').click(); await me.locator('#sound').waitFor();
