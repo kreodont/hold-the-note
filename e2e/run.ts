@@ -150,12 +150,12 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     step('sang a phrase');
 
     // 8. The second person: invitation, then a shared song.
-    await click(me, 'Мои песни'); await click(me, 'Приглашения');
+    await click(me, 'Настройки'); await click(me, 'Приглашения');
     await me.getByText('Личное приглашение').click();
     await me.getByLabel('Для кого приглашение').fill('Участник 2'); await click(me, 'Создать приглашение');
     const invite2 = await me.locator('input.link').inputValue();
     await shot(me, '11-people');
-    await click(me, '← Назад');
+    await click(me, '← Назад'); await click(me, 'Мои песни');
     await mine('Проба (альт)').getByRole('button', { name: 'Поделиться' }).click(); await click(me, 'Ссылкой');
     await mine('Проба (альт)').locator('input.link').waitFor();
     const shared = await mine('Проба (альт)').locator('input.link').inputValue();
@@ -174,7 +174,9 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await you.getByText('Проба (альт) · Куплет').waitFor();
     await click(you, 'Мои песни');
     assert.equal(await you.locator('.name', { hasText: 'Проба' }).count(), 1);
+    await click(you, '← Петь'); await click(you, 'Настройки'); await you.locator('#sound').waitFor();
     assert.equal(await you.getByRole('button', { name: 'Приглашения' }).count(), 0, 'only the owner invites');
+    await click(you, 'Готово'); await click(you, 'Мои песни');
     step('second person entered and took the song');
 
     // 9. Revoked link, used invitation.

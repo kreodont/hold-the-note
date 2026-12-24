@@ -124,7 +124,7 @@ export function library(go: Go): HTMLElement {
       h('div', { class: 'row' }, button('Подключить агента', () => go('agent'), mine.length ? '' : 'primary'), button('Вписать ноты руками', () => go('new')))),
     ...store.groups.map(g => groupPanel(g, go, take)),
     links,
-    h('div', { class: 'row' }, button('Мой ключ', () => go('key')), button('Новая группа', () => go('group')), who().owner && button('Приглашения', () => go('people'))));
+    h('div', { class: 'row' }, button('Мой ключ', () => go('key')), button('Новая группа', () => go('group'))));
 }
 
 export function songField(mine: store.MySong | undefined, go: Go): HTMLElement {
@@ -208,7 +208,7 @@ type Person = { id: string; label: string; created_at: number; joined_at: number
 export async function people(go: Go): Promise<HTMLElement> {
   const { people: list, choir } = await api<{ people: Person[]; choir: store.Choir | null }>('GET', '/api/people'), token = choir && await store.openChoir(choir), name = input('Для кого приглашение', { placeholder: 'Имя' }), made = h('div');
   const about = (p: Person) => p.state === 'waiting' ? `Приглашение от ${dateText(p.created_at)}, ещё не открыто` : p.state === 'expired' ? 'Приглашение устарело' : p.state === 'withdrawn' ? 'Доступ отозван' : `С ${dateText(p.joined_at!)}, последний раз ${dateText(p.last_day!)}`;
-  return h('div', {}, head('Приглашения', () => go('library')),
+  return h('div', {}, head('Приглашения', () => go('sing')),
     h('div', { class: 'panel' }, h('h2', {}, 'Ссылка для хора'),
       h('p', {}, 'Одна на всех. Каждый откроет её, впишет имя и получит свой кабинет. Отправь её только в чат хора.'),
       choir && (token ? linkBox(store.choirLink(token), 'Вход в «Держи ноту» для нашего хора:') : h('p', { class: 'notice' }, 'Ссылка работает, но показать её здесь нельзя: её создали с другим ключом. Можно заменить её на новую.')),

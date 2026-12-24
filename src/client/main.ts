@@ -1,4 +1,4 @@
-import { account, entered, onRefused, refused, restore, signIn } from './account.ts';
+import { account, entered, onRefused, refused, restore, signIn, who } from './account.ts';
 import * as store from './store.ts';
 import { consent } from './consent.ts';
 import * as views from './views.ts';
@@ -44,6 +44,7 @@ async function render(to: string) {
     }
     show(null);
     if (!started) { started = true; startTrainer(choices()); }
+    $('openPeople').hidden = !who().owner;
     if (arg && !singSong(arg)) say('Этой песни здесь больше нет', true);
     return;
   }
@@ -122,6 +123,7 @@ async function enterWithKey(secret: string, sure = false) {
 store.onChange(() => { if (started) setSongs(choices()); redrawLibrary(); });
 onRefused(() => { void render('sing'); });
 $('openLibrary').addEventListener('click', () => go('library'));
+$('openPeople').addEventListener('click', () => { ($('settings') as HTMLDialogElement).close(); go('people'); });
 addEventListener('popstate', e => { void render((e.state as { to?: string } | null)?.to ?? 'sing'); });
 // A link pasted into the address bar makes a history entry without our state; going back does not.
 addEventListener('hashchange', () => { if (!history.state) useHash(location.hash.slice(1)); });

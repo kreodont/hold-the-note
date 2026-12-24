@@ -51,7 +51,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
 
     // The owner makes the link.
     const me = await phone();
-    await me.goto(invite); await click(me, 'Петь →'); await click(me, 'Мои песни'); await click(me, 'Приглашения');
+    await me.goto(invite); await click(me, 'Петь →'); await click(me, 'Настройки'); await click(me, 'Приглашения');
     await me.getByText('Ссылка для хора').waitFor(); await shot(me, '02-owner-no-link');
     await click(me, 'Создать ссылку');
     const linkField = me.locator('input.link').first(); await linkField.waitFor();
@@ -93,7 +93,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     assert.equal(await tab.locator('input.link').inputValue(), await bella.locator('input.link').inputValue());
 
     // The owner sees two people, replaces the link, puts one out.
-    await click(me, '← Назад'); await click(me, 'Приглашения'); await me.getByText('Вошли: 2').waitFor();
+    await click(me, '← Назад'); await click(me, 'Настройки'); await click(me, 'Приглашения'); await me.getByText('Вошли: 2').waitFor();
     assert.deepEqual(await me.locator('.item .name').allInnerTexts(), ['Белла', 'Анна', 'Владелец (ты)']);
     await shot(me, '08-owner-people', true);
     await click(me, 'Заменить на новую'); await click(me, 'Старая перестанет пускать. Заменить?'); await me.getByText('Вошли: 0').waitFor();
@@ -107,8 +107,8 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await anna.reload(); await anna.getByText('Доступ отключён').waitFor(); await shot(anna, '10-withdrawn');
 
     // A changed key still shows the link; switched off, it is gone.
-    await click(me, '← Назад'); await click(me, 'Мой ключ'); const old = me.url(); await click(me, 'Сменить ключ'); await click(me, 'Точно сменить?'); await me.waitForFunction(o => location.href !== o, old);
-    await click(me, '← Назад'); await click(me, 'Приглашения'); await linkField.waitFor(); assert.equal(await linkField.inputValue(), link2);
+    await click(me, '← Назад'); await click(me, 'Мои песни'); await click(me, 'Мой ключ'); const old = me.url(); await click(me, 'Сменить ключ'); await click(me, 'Точно сменить?'); await me.waitForFunction(o => location.href !== o, old);
+    await click(me, '← Назад'); await click(me, '← Петь'); await click(me, 'Настройки'); await click(me, 'Приглашения'); await linkField.waitFor(); assert.equal(await linkField.inputValue(), link2);
     await click(me, 'Выключить'); await click(me, 'Точно выключить?'); await me.getByRole('button', { name: 'Создать ссылку' }).waitFor();
     await late.goto('about:blank'); await late.goto(link2); await late.getByLabel('Как тебя зовут').fill('Поздно'); await click(late, 'Войти'); await late.getByText('больше не действует').waitFor();
     assert.deepEqual(problems, []);
