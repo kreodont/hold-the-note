@@ -27,6 +27,9 @@ let phraseLog: (number | null)[] = [], advanceTimer: ReturnType<typeof setTimeou
 const songNote = () => PHRASES[phraseIdx]!.notes[noteIdx];
 const target = () => mode === 'song' ? (songNote() ?? PHRASES[phraseIdx]!.notes.at(-1)!) + shift() : +$('note').value;
 
+/** A counted note still being drawn out: until the voice leaves it for the next one, it is measured by its own pitch. */
+let tail: { midi: number; since: number | null } | null = null;
+
 /** The library changed. Singing goes on undisturbed unless the current song itself is different. */
 export function setSongs(list: Choice[]) {
   choices = list;
@@ -96,7 +99,7 @@ function loadPhrase(n: number) {
   phraseIdx = n;
   localStorage.setItem(songKey('sustain-phrase'), String(phraseIdx));
   $('phrase').value = phraseIdx;
-  noteIdx = 0; phraseLog = []; holdStart = null; needAttack = false; noteStartedAt = null;
+  noteIdx = 0; phraseLog = []; holdStart = null; needAttack = false; noteStartedAt = null; tail = null;
   say('');
   renderPhrase();
 }
@@ -145,7 +148,7 @@ function jumpTo(k: number) {
   const before = target();
   while (phraseLog.length < k) phraseLog.push(null);
   phraseLog.length = noteIdx = k;
-  holdStart = null; noteStartedAt = null;
+  holdStart = null; noteStartedAt = null; tail = null;
   needAttack = recording && target() === before; // a note already being held does not count for the new one
   say('');
   renderPhrase();
@@ -155,7 +158,8 @@ function jumpTo(k: number) {
 let led = false; // until the singer picks another place
 function follow(k: number) {
   if (!led || !recording || noteIdx > k) return;
-  if (noteIdx < k) jumpTo(k);
+  if (noteIdx < k) { const late = tail; jumpTo(k); tail = late; }
+  if (tail?.midi === target()) tail = null;
   holdStart = null; needAttack = false; // the sample itself separates repeated notes
 }
 
@@ -163,6 +167,7 @@ function follow(k: number) {
 // fresh attack, so one long note cannot pass several syllables in a single breath.
 function noteDone(skipped: boolean) {
   const p = PHRASES[phraseIdx]!;
+  tail = skipped ? null : { midi: target(), since: holdStart };
   phraseLog[noteIdx] = skipped ? null : (lastTs! - noteStartedAt!) / 1000;
   const prev = p.notes[noteIdx];
   noteIdx++; holdStart = null; noteStartedAt = lastTs;
@@ -172,7 +177,7 @@ function noteDone(skipped: boolean) {
   const hit = phraseLog.filter((x): x is number => x !== null), secs = hit.reduce((a, x) => a + x, 0);
   const more = phraseIdx + 1 < PHRASES.length;
   say(`Фраза спета: ${hit.length} из ${p.notes.length} нот, ${fmt(secs)} с.` + (more ? ' Дальше следующая.' : ' Это конец выписанной части.'));
-  if (more) advanceTimer = setTimeout(() => loadPhrase(phraseIdx + 1), 1800);
+  if (more) advanceTimer = setTimeout(() => { const last = tail; loadPhrase(phraseIdx + 1); tail = last; }, 1800);
 }
 
 let rate = 0, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, raf = 0, startedAt = 0;
@@ -195,9 +200,9 @@ function updateZone() {
 
 const sampleDuration = () => need() * 1.25;
 
-function centsOff(freq: number) {
+function centsOff(freq: number, midi: number) {
   // By default compare with the target in the nearest octave; "Точная октава" turns that off.
-  let cents = 1200 * Math.log2(freq / midiFreq(target()));
+  let cents = 1200 * Math.log2(freq / midiFreq(midi));
   if (!$('exactOct').checked) cents -= 1200 * Math.round(cents / 1200);
   return cents;
 }
@@ -208,7 +213,10 @@ function tick(ts: number) {
   lastTs = ts;
   quiet.heard(!!f, performance.now());
   if (f) {
-    const m = 69 + 12 * Math.log2(f / 440), cents = centsOff(f), r = Math.round(m);
+    const m = 69 + 12 * Math.log2(f / 440), next = centsOff(f, target()), r = Math.round(m);
+    const drawn = tail ? centsOff(f, tail.midi) : Infinity;
+    if (tail && (Math.abs(drawn) > Math.abs(next) || (tail.midi === target() && Math.abs(drawn) > tol()))) tail = null;
+    const cents = tail ? drawn : next;
     samples.push({ t, cents, dt });
     $('sung').textContent = latin(r);
     $('sungName').textContent = ruName(r);
@@ -216,18 +224,19 @@ function tick(ts: number) {
     $('cents').style.color = Math.abs(cents) <= tol() ? 'var(--ok)' : Math.abs(cents) <= 2 * tol() ? 'var(--warn)' : 'var(--bad)';
     const mark = $('mark'); mark.style.display = 'block';
     mark.style.left = (50 + Math.max(-100, Math.min(100, cents)) / 2) + '%';
-    if (Math.abs(cents) > tol()) { holdStart = null; needAttack = false; }
+    if (tail) { if (Math.abs(cents) > tol()) tail.since = null; else tail.since ??= t; }
+    else if (Math.abs(cents) > tol()) { holdStart = null; needAttack = false; }
     else if (holdStart === null && !needAttack) holdStart = t;
   } else {
     samples.push({ t, cents: null, dt });
     $('sung').textContent = '—'; $('sungName').textContent = ''; $('cents').textContent = '—'; $('cents').style.color = '';
     $('mark').style.display = 'none';
-    holdStart = null; needAttack = false;
+    holdStart = null; needAttack = false; tail = null;
   }
-  const hold = holdStart === null ? 0 : t - holdStart;
+  const since = tail ? tail.since : holdStart, hold = since === null ? 0 : t - since;
   if (mode === 'song' && noteIdx < PHRASES[phraseIdx]!.notes.length) {
     noteStartedAt = noteStartedAt ?? ts;
-    if (hold >= need()) noteDone(false);
+    if (!tail && hold >= need()) noteDone(false);
   }
   best = Math.max(best, hold);
   $('hold').textContent = fmt(hold);

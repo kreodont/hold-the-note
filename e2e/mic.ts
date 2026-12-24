@@ -2,10 +2,10 @@
 import { writeFileSync } from 'node:fs';
 
 /** Sung C4 D4 E4 F4 E4 D4 with short breaths, looped by the browser as the microphone; `notes` and `tail` make it a few notes and then silence, s. */
-export function wav(file: string, notes = 7, tail = 0): string {
-  const rate = 48000, seq = [60, 62, 64, 65, 65, 64, 62], out: number[] = [];
+export function wav(file: string, notes = 7, tail = 0, seq = [60, 62, 64, 65, 65, 64, 62], sing = 0.85): string {
+  const rate = 48000, out: number[] = [];
   for (const m of seq.slice(0, notes)) {
-    const f = 440 * 2 ** ((m - 69) / 12), n = rate * 0.85;
+    const f = 440 * 2 ** ((m - 69) / 12), n = rate * sing;
     for (let i = 0; i < n; i++) { const t = i / rate, env = Math.min(1, i / 2000, (n - i) / 2000); out.push(env * (0.3 * Math.sin(2 * Math.PI * f * t) + 0.15 * Math.sin(4 * Math.PI * f * t) + 0.08 * Math.sin(6 * Math.PI * f * t))); }
     for (let i = 0; i < rate * 0.2; i++) out.push(0);
   }
