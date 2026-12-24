@@ -22,7 +22,7 @@ button:disabled { opacity:.45; cursor:default; }
 #needle { position:relative; height:46px; margin-top:16px; border-radius:10px; background:linear-gradient(90deg,#3a1715,#3a3215 30%,#163a1d 42%,#163a1d 58%,#3a3215 70%,#3a1715); }
 #zone { position:absolute; top:0; bottom:0; background:#4fc04f22; border-left:1px solid #4fc04f88; border-right:1px solid #4fc04f88; }
 #mark { position:absolute; top:-4px; bottom:-4px; width:4px; margin-left:-2px; background:#fff; border-radius:2px; display:none; }
-.scale { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); font-size:14px; margin-top:4px; text-align:center; white-space:nowrap; }
+.scale { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); font-size:14px; margin-top:4px; text-align:center; align-items:baseline; white-space:nowrap; }
 .scale :first-child { text-align:left; } .scale :last-child { text-align:right; }
 .scale .way { color:var(--muted); font-size:12px; }
 #scaleNote { font-weight:700; }
