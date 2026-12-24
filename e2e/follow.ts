@@ -39,6 +39,14 @@ try {
       await p.locator('#playPhrase').click(); await p.waitForTimeout(900); await p.locator('#chips .chip').nth(2).click(); await p.locator('#play').click();
       await p.waitForTimeout(1500);
       assert.equal(await now(p), 2, 'another sample ends the lead');
+      await p.locator('#playPhrase').click(); await p.waitForTimeout(900); await p.locator('#chips .chip').nth(6).click();
+      await p.waitForTimeout(1500);
+      assert.equal(await now(p), 6, 'a tap on a syllable ends the lead');
+      const heard = () => p.evaluate(() => { const b = new Float32Array(2048); (window as any).__tap.getFloatTimeDomainData(b); return Math.max(...b.map(Math.abs)); });
+      await p.locator('#playPhrase').click(); await p.waitForTimeout(400); assert.ok(await heard() > 0.01, 'the phrase sounds');
+      await p.locator('#restartPhrase').click(); await p.waitForTimeout(300);
+      assert.ok(await heard() < 0.002, 'starting over silences the phrase');
+      await p.waitForTimeout(1000); assert.ok(await heard() < 0.002); assert.equal(await now(p), 0);
       console.log(`${engine.name()}: the singer follows the phrase`);
     } finally { await browser.close(); server.kill(); }
   }));

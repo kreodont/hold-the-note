@@ -67,13 +67,18 @@ export function singSong(id: string) {
 }
 
 function setMode(m: string) {
-  if (m !== mode) hush();
+  if (m !== mode) { hush(); say(''); }
   mode = m; localStorage.setItem('sustain-mode', m);
   $('modeNote').classList.toggle('on', m === 'note'); $('modeSong').classList.toggle('on', m === 'song');
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach(el => { el.hidden = el.dataset.mode !== m; });
   if (m === 'song') { loadPhrase(phraseIdx); fitPhrase(); } else showPlace();
 }
-/** The line under the choice names what is chosen, and folds or unfolds the choice itself. */
+/** A message about the phrase. On a small screen it takes the place of the title, so nothing moves. */
+function say(text: string) {
+  $('songMsg').textContent = $('songNote').textContent = text;
+  $('songTitle').classList.toggle('said', !!text);
+}
+/** The line above the choice names what is chosen, and folds or unfolds the choice itself. */
 function showPlace() {
   const song = mode === 'song', folded = $('choose').hidden;
   $('songPart').textContent = song ? `${current.song.title} · ${PHRASES[phraseIdx]!.section}` : folded ? `Нота: ${$('note').selectedOptions[0].text}` : 'Свернуть';
@@ -92,7 +97,7 @@ function loadPhrase(n: number) {
   localStorage.setItem(songKey('sustain-phrase'), String(phraseIdx));
   $('phrase').value = phraseIdx;
   noteIdx = 0; phraseLog = []; holdStart = null; needAttack = false; noteStartedAt = null;
-  $('songMsg').textContent = '';
+  say('');
   renderPhrase();
 }
 function renderPhrase() {
@@ -106,7 +111,7 @@ function renderPhrase() {
     $('chips').dataset.key = key;
     $('chips').replaceChildren(...labels.map((label, k) => {
       const el = document.createElement('button'), syl = document.createElement('span'), nt = document.createElement('span');
-      el.type = 'button'; el.onclick = () => jumpTo(k);
+      el.type = 'button'; el.onclick = () => { led = false; jumpTo(k); };
       syl.className = 'syl'; syl.textContent = p.syl[k]!;
       nt.className = 'nt'; nt.textContent = label;
       el.append(syl, nt);
@@ -142,13 +147,14 @@ function jumpTo(k: number) {
   phraseLog.length = noteIdx = k;
   holdStart = null; noteStartedAt = null;
   needAttack = recording && target() === before; // a note already being held does not count for the new one
-  $('songMsg').textContent = '';
+  say('');
   renderPhrase();
 }
 
 /** Singing along with the phrase: the note to sing is the one that sounds now, what was missed does not count. */
+let led = false; // until the singer picks another place
 function follow(k: number) {
-  if (!recording || noteIdx > k) return;
+  if (!led || !recording || noteIdx > k) return;
   if (noteIdx < k) jumpTo(k);
   holdStart = null; needAttack = false; // the sample itself separates repeated notes
 }
@@ -165,7 +171,7 @@ function noteDone(skipped: boolean) {
   if (noteIdx < p.notes.length) return;
   const hit = phraseLog.filter((x): x is number => x !== null), secs = hit.reduce((a, x) => a + x, 0);
   const more = phraseIdx + 1 < PHRASES.length;
-  $('songMsg').textContent = `Фраза спета: ${hit.length} из ${p.notes.length} нот, ${fmt(secs)} с.` + (more ? ' Дальше следующая.' : ' Это конец выписанной части.');
+  say(`Фраза спета: ${hit.length} из ${p.notes.length} нот, ${fmt(secs)} с.` + (more ? ' Дальше следующая.' : ' Это конец выписанной части.'));
   if (more) advanceTimer = setTimeout(() => loadPhrase(phraseIdx + 1), 1800);
 }
 
@@ -310,6 +316,7 @@ async function startRecording() {
     c.createMediaStreamSource(stream).connect(analyser);
   } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
   samples = []; best = 0; holdStart = null; lastTs = null; startedAt = performance.now();
+  say('');
   if (mode === 'song') loadPhrase(phraseIdx);
   setRecording(true);
   raf = requestAnimationFrame(tick);
@@ -320,7 +327,7 @@ function watchQuiet() {
   if (sounding()) quiet.alive(now);
   if (!quiet.over(now)) return;
   stopRecording();
-  $('songMsg').textContent = 'Остановил: полминуты было тихо.';
+  say('Остановил: полминуты было тихо.');
 }
 export function stopRecording() {
   hush();
@@ -351,7 +358,7 @@ export function startTrainer(list: Choice[]) {
   $('exactOct').onchange = () => localStorage.setItem('sustain-exact', $('exactOct').checked ? '1' : '0');
   $('prevPhrase').onclick = () => loadPhrase(phraseIdx - 1);
   $('nextPhrase').onclick = () => loadPhrase(phraseIdx + 1);
-  $('restartPhrase').onclick = () => loadPhrase(phraseIdx);
+  $('restartPhrase').onclick = () => { hush(); loadPhrase(phraseIdx); };
   $('skipNote').onclick = () => { if (noteIdx < PHRASES[phraseIdx]!.notes.length) { lastTs = lastTs ?? performance.now(); noteStartedAt = noteStartedAt ?? lastTs; noteDone(true); } };
   $('mic').onchange = () => localStorage.setItem('sustain-mic', $('mic').value);
   $('tol').oninput = () => { localStorage.setItem('sustain-tol', String(tol())); updateZone(); drawGraph(); };
@@ -364,6 +371,7 @@ export function startTrainer(list: Choice[]) {
   holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }));
   $('playPhrase').onclick = () => {
     const p = PHRASES[phraseIdx]!;
+    led = true;
     loadPhrase(phraseIdx); // the sample begins with the first note, so does the singer
     void playNotes(p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! })), follow);
   };

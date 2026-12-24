@@ -18,13 +18,13 @@
       <div class="tabs"><button id="modeNote">Одна нота</button><button id="modeSong">Песня</button></div>
       <button id="openLibrary">Мои песни</button>
     </div>
+    <button id="songTitle" aria-controls="choose"><span id="songPart"></span><span id="songPlace"></span><span id="songNote"></span></button>
     <div class="panel choose" id="choose">
       <label data-mode="note" class="pick"><span>Нота</span> <select id="note"></select></label>
       <label data-mode="song" class="pick"><span>Песня</span> <select id="song"></select></label>
       <label data-mode="song" class="pick"><span>Фраза</span> <select id="phrase"></select></label>
       <button id="openSettings" aria-controls="settings" aria-expanded="false">Настройки</button>
     </div>
-    <button id="songTitle" aria-controls="choose"><span id="songPart"></span><span id="songPlace"></span></button>
 
     <div class="panel song" id="songPanel" data-mode="song">
       <div class="lyric" id="lyric"></div>
