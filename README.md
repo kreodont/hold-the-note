@@ -6,7 +6,7 @@ One Node.js process, one SQLite file, no runtime dependencies.
 
 ```
 npm install
-npm run dev                                   # http://localhost:8791, data in ./data
+npm run dev                                   # http://localhost:8793, data in ./data
 node dist/server.mjs invite-owner "Owner"     # a one-time link for the first person
 npm test
 PLAYWRIGHT_BROWSERS_PATH=node_modules/.browsers npm run e2e            # both engines, two phone sizes
@@ -25,8 +25,8 @@ What is protected and what is not: [docs/SECURITY.md](docs/SECURITY.md).
 
 | Variable | Default | |
 |---|---|---|
-| `HTN_ORIGIN` | `http://localhost:8791` | public address, no trailing slash |
-| `HTN_PORT`, `HTN_HOST` | `8791`, `127.0.0.1` | where to listen |
+| `HTN_ORIGIN` | `http://localhost:8793` | public address, no trailing slash |
+| `HTN_PORT`, `HTN_HOST` | `8793`, `127.0.0.1` | where to listen |
 | `HTN_DB` | `data/hold-the-note.db` | database file |
 | `HTN_ASSISTANT_HOSTS` | `claude.ai,claude.com,chatgpt.com` | who may receive sign-in codes, besides programs on the person's own computer |
 

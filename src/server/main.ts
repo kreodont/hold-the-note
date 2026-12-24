@@ -7,7 +7,7 @@ import { ASSISTANT_HOSTS, createApp, createInvite, type Asset } from './app.ts';
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 const dbPath = env.HTN_DB ?? join(here, '../data/hold-the-note.db');
-const port = Number(env.HTN_PORT ?? 8791);
+const port = Number(env.HTN_PORT ?? 8793);
 const origin = (env.HTN_ORIGIN ?? `http://localhost:${port}`).replace(/\/$/, '');
 process.umask(0o077);
 mkdirSync(dirname(dbPath), { recursive: true });
