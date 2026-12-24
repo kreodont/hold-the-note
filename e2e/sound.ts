@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { chromium, webkit, type Page } from 'playwright';
 import { launch } from './browser.ts';
 import { wav } from './mic.ts';
-import { startApp } from './start.ts';
+import { enter, startApp } from './start.ts';
 
 const engines = [chromium, webkit].filter(b => !process.argv.some(a => a === 'chromium' || a === 'webkit') || process.argv.includes(b.name()));
 const tmp = mkdtempSync(join(tmpdir(), 'htn-sound-')), mic = wav(join(tmp, 'mic.wav'));
@@ -62,11 +62,12 @@ const started = (p: Page) => p.evaluate(() => (window as any).ears.length as num
 const waitSound = (p: Page) => p.waitForFunction(() => (window as any).ears.some((a: AnalyserNode) => { const b = new Float32Array(256); a.getFloatTimeDomainData(b); return b.some(v => Math.abs(v) > 0.02); }));
 
 async function run(engine: typeof chromium) {
-  const { server, origin } = await startApp('dist', join(tmp, engine.name() + '.db')), step = (s: string) => console.log(`${engine.name()}: ${s}`);
+  const { server, origin, invite } = await startApp('dist', join(tmp, engine.name() + '.db')), step = (s: string) => console.log(`${engine.name()}: ${s}`);
   const browser = await launch(engine, mic);
+  const member = await enter(origin, invite);
   const open = async (what: Phone) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true }); ctx.setDefaultTimeout(15_000);
-    await ctx.addInitScript(spy, what);
+    await ctx.addInitScript(spy, what); await ctx.addInitScript(...member);
     const p = await ctx.newPage(); await p.goto(origin); await p.locator('#modeSong').tap();
     return p;
   };

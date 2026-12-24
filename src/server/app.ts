@@ -6,15 +6,20 @@ import { Limiter, Refusal, field, readBody, readJson, sendJson } from './http.ts
 import { OAuth, OAuthError, today } from './oauth.ts';
 import { Mcp } from './mcp.ts';
 import { newId, randomToken, sha256 } from '../shared/crypto.ts';
+import { ELOCHKA } from '../shared/elochka.ts';
 
 export type Asset = { type: string; body: Buffer };
 export type Options = { db: Db; origin: string; assets: Record<string, Asset>; assistantHosts?: string[]; log?: (line: string) => void };
 export const ASSISTANT_HOSTS = ['claude.ai', 'claude.com', 'chatgpt.com'];
 const DAY = 24 * 3600_000, INVITE_LIFE = 14 * DAY;
+/** How many people one choir link lets in. A new link starts the count again. */
+export const CHOIR_LIMIT = 200;
 
 type User = { id: number; label: string; is_owner: number; disabled_at: number | null; last_day: string };
 type Call = { req: IncomingMessage; res: ServerResponse; ip: string; url: URL; args: string[] };
 type Handler = (c: Call) => Promise<void> | void;
+
+const CHOIR_MARK = 'choir:';
 
 export async function createInvite(db: Db, label: string, owner = false) {
   const id = newId(), token = randomToken(), now = Date.now();
@@ -26,6 +31,8 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
   const library = new Library(db), oauth = new OAuth(db, origin, assistantHosts), mcp = new Mcp(library, origin);
   // One choir rehearsing on one Wi-Fi shares an address, hence the generous per-address numbers.
   const perAddress = new Limiter(1500), perUser = new Limiter(300), strangers = new Limiter(120), claims = new Limiter(60);
+  // New libraries through the choir link: a whole rehearsal at once, then slowly.
+  const newcomers = new Limiter(2, 80);
   const etags = new Map(Object.entries(assets).map(([k, a]) => [k, `"${createHash('sha256').update(a.body).digest('base64url').slice(0, 22)}"`]));
   const SECURITY = {
     'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -33,6 +40,7 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
     'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
     // No cross-origin-opener-policy: assistants open the consent page as a popup and wait for it.
     'cross-origin-resource-policy': 'same-origin',
+    'x-robots-tag': 'noindex, nofollow, noarchive',
   };
 
   const page = (name: string): Handler => ({ req, res }) => {
@@ -107,6 +115,34 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
       });
       sendJson(c.res, 200, out);
     }],
+    ['POST', /^\/api\/choir\/join$/, '/api/choir/join', async c => {
+      claims.take(c.ip);
+      const b = await readJson(c.req, SMALL), tokenHash = await sha256(field.token(b.choir)), authHash = await sha256(field.token(b.auth)), label = field.label(b.label);
+      const out = db.transaction(() => {
+        // A second tap, or a repeat after a lost answer: the same key gets the same library.
+        const known = db.get<User>('SELECT * FROM users WHERE auth_hash = ?', authHash);
+        if (known?.disabled_at) throw new Refusal(403, 'access_withdrawn');
+        if (known) return { label: known.label, owner: !!known.is_owner };
+        const link = db.get<{ used: number }>('SELECT used FROM choir WHERE token_hash = ?', tokenHash);
+        if (!link) throw new Refusal(404, 'choir_closed');
+        if (link.used >= CHOIR_LIMIT) throw new Refusal(409, 'choir_full');
+        newcomers.take(c.ip);
+        const now = Date.now(), invite = newId();
+        db.run('INSERT INTO users (auth_hash, label, is_owner, created_at, last_day) VALUES (?, ?, 0, ?, ?)', authHash, label, now, today());
+        const { id } = db.get<{ id: number }>('SELECT id FROM users WHERE auth_hash = ?', authHash)!;
+        // An invitation already used, so that the owner sees and withdraws everybody in one way. No token hashes to this.
+        db.run('INSERT INTO invites VALUES (?, ?, ?, 0, ?, ?, NULL, ?)', invite, CHOIR_MARK + invite, label, now, now, id);
+        db.run('UPDATE choir SET used = used + 1');
+        return { label, owner: false };
+      });
+      sendJson(c.res, 200, out);
+    }],
+    ['PUT', /^\/api\/choir$/, '/api/choir', ownerOnly(async c => {
+      const b = await readJson(c.req, SMALL);
+      db.run('INSERT OR REPLACE INTO choir VALUES (1, ?, ?, ?, 0)', field.token(b.token_hash), field.blob(b.sealed, 8192), Date.now());
+    })],
+    ['DELETE', /^\/api\/choir$/, '/api/choir', ownerOnly(() => { db.run('DELETE FROM choir'); })],
+    ['GET', /^\/api\/common$/, '/api/common', signedIn(() => ({ songs: [{ id: 'elochka', text: ELOCHKA }] }))],
     ['GET', /^\/api\/me$/, '/api/me', signedIn(u => ({ label: u.label, owner: !!u.is_owner }))],
     ['POST', /^\/api\/rotate$/, '/api/rotate', signedIn(async (u, c) => {
       // New key: everything sealed with the old one is replaced in a single step, or nothing is.
@@ -114,6 +150,7 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
       const songs = field.list(b.songs, QUOTA.songs).map(s => ({ id: field.id(s.id), version: field.integer(s.version), blob: field.blob(s.blob) }));
       const shares = field.list(b.shares, QUOTA.shares).map(s => ({ id: field.id(s.id), note: field.blob(s.note) }));
       const groups = field.list(b.groups, 1000).map(g => ({ id: field.id(g.id), key: field.blob(g.group_key) }));
+      const choir = b.choir === undefined ? null : field.list([b.choir], 1).map(x => ({ sealed: field.blob(x.sealed, 8192), at: field.integer(x.created_at) }))[0]!;
       db.transaction(() => {
         const n = (sql: string) => db.get<{ n: number }>(sql, u.id)!.n;
         const same = songs.length === n('SELECT count(*) n FROM songs WHERE user_id = ?') && shares.length === n('SELECT count(*) n FROM shares WHERE user_id = ?') && groups.length === n('SELECT count(*) n FROM members WHERE user_id = ?');
@@ -121,6 +158,7 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
           && shares.every(s => db.run('UPDATE shares SET note = ? WHERE user_id = ? AND id = ?', s.note, u.id, s.id))
           && groups.every(g => db.run('UPDATE members SET group_key = ? WHERE user_id = ? AND group_id = ?', g.key, u.id, g.id));
         if (!done) throw new Refusal(409, 'changed_elsewhere');
+        if (choir && u.is_owner) db.run('UPDATE choir SET sealed = ? WHERE created_at = ?', choir.sealed, choir.at);
         db.run('UPDATE users SET auth_hash = ? WHERE id = ?', authHash, u.id);
         db.run('DELETE FROM grants WHERE user_id = ?', u.id);
       });
@@ -214,13 +252,14 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
     }],
 
     ['GET', /^\/api\/people$/, '/api/people', ownerOnly((_, me) => ({
+      choir: db.get('SELECT sealed, created_at, used, ? "limit" FROM choir', CHOIR_LIMIT) ?? null,
       people: db.all<{ id: string; label: string; created_at: number; expires_at: number; revoked_at: number | null; user_id: number | null; joined_at: number | null; last_day: string | null }>(
         'SELECT i.id, i.label, i.created_at, i.expires_at, i.revoked_at, i.user_id, u.created_at joined_at, u.last_day FROM invites i LEFT JOIN users u ON u.id = i.user_id ORDER BY i.created_at DESC',
       ).map(({ user_id, expires_at, revoked_at, ...p }) => ({ ...p, me: user_id === me.id, state: revoked_at ? 'withdrawn' : user_id ? 'active' : expires_at < Date.now() ? 'expired' : 'waiting' })),
     }))],
     ['POST', /^\/api\/people$/, '/api/people', ownerOnly(async c => {
       const label = field.label((await readJson(c.req, SMALL)).label);
-      if (db.get<{ n: number }>('SELECT count(*) n FROM invites')!.n >= 500) throw new Refusal(409, 'too_many_people');
+      if (db.get<{ n: number }>('SELECT count(*) n FROM invites WHERE token_hash NOT LIKE ?', CHOIR_MARK + '%')!.n >= 500) throw new Refusal(409, 'too_many_people');
       const { id, token } = await createInvite(db, label);
       return { id, link: `${origin}/#i=${token}` };
     })],

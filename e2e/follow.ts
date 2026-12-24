@@ -7,16 +7,17 @@ import { join } from 'node:path';
 import { chromium, webkit, type Page } from 'playwright';
 import { launch } from './browser.ts';
 import { wav } from './mic.ts';
-import { startApp } from './start.ts';
+import { enter, startApp } from './start.ts';
 
 const args = process.argv.slice(2), engines = [chromium, webkit].filter(b => !args.some(a => a === 'chromium' || a === 'webkit') || args.includes(b.name()));
 const tmp = mkdtempSync(join(tmpdir(), 'htn-follow-')), mic = wav(join(tmp, 'mic.wav'), 0, 60);
 const now = (p: Page) => p.evaluate(() => [...document.querySelectorAll('#chips .chip')].findIndex(e => e.classList.contains('now')));
 try {
   await Promise.all(engines.map(async engine => {
-    const { server, origin } = await startApp('dist', join(tmp, engine.name() + '.db')), browser = await launch(engine, mic);
+    const { server, origin, invite } = await startApp('dist', join(tmp, engine.name() + '.db')), browser = await launch(engine, mic);
     try {
       const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await p.context().addInitScript(...await enter(origin, invite));
       await p.goto(origin);
       await p.locator('#modeNote').click(); await p.locator('#modeSong').click(); // from a single note back to the song
       await p.locator('#chips .chip').nth(4).click();

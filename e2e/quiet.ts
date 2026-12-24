@@ -6,15 +6,16 @@ import { join } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import { launch } from './browser.ts';
 import { wav } from './mic.ts';
-import { startApp } from './start.ts';
+import { enter, startApp } from './start.ts';
 
 const args = process.argv.slice(2), engines = [chromium, webkit].filter(b => !args.some(a => a === 'chromium' || a === 'webkit') || args.includes(b.name()));
 const tmp = mkdtempSync(join(tmpdir(), 'htn-quiet-')), mic = wav(join(tmp, 'mic.wav'), 3, 60);
 try {
   await Promise.all(engines.map(async engine => {
-    const { server, origin } = await startApp('dist', join(tmp, engine.name() + '.db')), browser = await launch(engine, mic);
+    const { server, origin, invite } = await startApp('dist', join(tmp, engine.name() + '.db')), browser = await launch(engine, mic);
     try {
       const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await p.context().addInitScript(...await enter(origin, invite));
       await p.goto(origin);
       const button = p.locator('#start');
       await button.click();

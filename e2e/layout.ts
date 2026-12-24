@@ -86,10 +86,10 @@ async function run(engine: typeof chromium) {
     const me = await device();
     await me.goto(invite); await me.getByText('Сохрани свою личную ссылку').waitFor();
     const personal = await me.locator('input.link').inputValue();
-    await me.getByRole('button', { name: 'Мои песни', exact: true }).first().click();
+    await me.getByRole('button', { name: 'Петь →' }).click(); await me.locator('#openLibrary').click();
     await me.getByRole('button', { name: 'Вписать ноты руками' }).click();
     await me.locator('textarea').fill(LONG); await me.getByRole('button', { name: 'Сохранить', exact: true }).click();
-    await me.locator('.item').getByRole('button', { name: 'Петь' }).first().waitFor();
+    await me.locator('.name', { hasText: 'Очень длинное' }).waitFor();
     await me.waitForTimeout(500);
     await Promise.all(Array.from({ length: LANES }, async (_, lane) => { const p = await device(); await p.goto(personal); await visit(p, SIZES.filter((_, i) => i % LANES === lane)); }));
   } finally { await browser.close(); server.kill(); }
@@ -98,7 +98,7 @@ async function run(engine: typeof chromium) {
   console.log(`${engine.name()}: ${look ? 'pictures taken' : 'the singing screen fits every size'}`);
 
   async function visit(me: Page, sizes: (readonly [number, number])[]) {
-    await me.locator('.item').getByRole('button', { name: 'Петь' }).first().click(); await me.locator('#toast').waitFor({ state: 'hidden' });
+    await me.locator('.item', { hasText: 'Очень длинное' }).getByRole('button', { name: 'Петь' }).click(); await me.locator('#toast').waitFor({ state: 'hidden' });
     const check = async (tag: string, picture = true) => {
       await me.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       if (picture) await me.screenshot({ path: join(shots, `${engine.name()}-${tag}.png`) });

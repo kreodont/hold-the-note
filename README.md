@@ -1,6 +1,6 @@
 # Hold the note
 
-A vocal trainer for a choir: pick a phrase, sing it, see how many cents you are off. Everyone has a private, encrypted song library; people enter by a personal invitation and add songs by asking their own AI assistant over MCP.
+A vocal trainer for a choir: pick a phrase, sing it, see how many cents you are off. Everyone has a private, encrypted song library; people enter by one invitation link for the whole choir and add songs by asking their own AI assistant over MCP.
 
 One Node.js process, one SQLite file, no runtime dependencies.
 
@@ -14,7 +14,8 @@ PLAYWRIGHT_BROWSERS_PATH=node_modules/.browsers npm run e2e            # both en
 
 ## How it works
 
-- **Entering.** The owner makes a one-time invitation. Opening it creates a random personal key on the phone. The personal link `/#k=...` is that key: it signs in on another device and brings the songs back after a lost phone. There is no email, password or reset.
+- **Entering.** Without a library of their own a visitor sees only the entry screen. The owner makes one link for the whole choir (`/#c=...`, can be replaced or switched off) or a one-time personal invitation (`/#i=...`). Entering creates a random personal key on the phone. The personal link `/#k=...` is that key: it signs in on another device and brings the songs back after a lost phone. There is no email, password or reset.
+- **The common song** comes from the server (`/api/common`) to those who have entered.
 - **Songs** are plain text (`src/shared/song.ts`), the same on the page, in MCP and in storage: a line of words with syllables split by hyphens, then a line with as many notes.
 - **Sharing.** A link opens one song and can be revoked; a group is a shelf several people see.
 - **Assistants** use `/mcp` (Streamable HTTP) and sign in with OAuth on the trainer's own page, or with a key made in "Мой агент".

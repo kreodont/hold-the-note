@@ -2,6 +2,15 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { accountFrom, randomToken } from '../src/shared/crypto.ts';
+
+/** The owner's account without going through the screens: a script for the context, so that pages open signed in. */
+export async function enter(origin: string, invite: string) {
+  const secret = randomToken(), { auth } = await accountFrom(secret);
+  const r = await fetch(origin + '/api/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ invite: invite.split('=')[1], auth }) });
+  if (!r.ok) throw new Error('claim ' + r.status);
+  return [(s: string) => { try { localStorage.setItem('htn-secret', s); } catch { /* about:blank */ } }, secret] as const;
+}
 
 export async function startApp(dist: string, db: string) {
   const port = await new Promise<number>(done => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });

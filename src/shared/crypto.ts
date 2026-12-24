@@ -68,6 +68,7 @@ export const context = {
   groupSong: (group: string, id: string) => `group-song|${group}|${id}`,
   member: (group: string, id: string) => `member|${group}|${id}`,
   grant: 'assistant-key',
+  choir: 'choir-link',
 };
 export type ShareNote = { title: string; key: string };
 export type GroupKey = { key: string; join: string };

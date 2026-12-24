@@ -30,16 +30,16 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   res.end(data);
 }
 
-/** Token bucket per key, in memory. Tokens are 256-bit, so this is about load, not guessing. */
+/** Token bucket per key, in memory: `burst` at once, then `perMinute`. Tokens are 256-bit, so this is about load, not guessing. */
 export class Limiter {
   #buckets = new Map<string, { left: number; at: number }>();
-  readonly #perMinute: number;
-  constructor(perMinute: number) { this.#perMinute = perMinute; }
+  readonly #perMinute: number; readonly #burst: number;
+  constructor(perMinute: number, burst = perMinute) { this.#perMinute = perMinute; this.#burst = burst; }
   take(key: string, now = Date.now()) {
-    if (this.#buckets.size > 5000) for (const [k, b] of this.#buckets) if (now - b.at > 60_000) this.#buckets.delete(k);
+    if (this.#buckets.size > 5000) for (const [k, b] of this.#buckets) if (now - b.at > this.#burst / this.#perMinute * 60_000) this.#buckets.delete(k);
     if (this.#buckets.size > 20000) this.#buckets.clear();
-    const b = this.#buckets.get(key) ?? { left: this.#perMinute, at: now };
-    b.left = Math.min(this.#perMinute, b.left + (now - b.at) / 60_000 * this.#perMinute);
+    const b = this.#buckets.get(key) ?? { left: this.#burst, at: now };
+    b.left = Math.min(this.#burst, b.left + (now - b.at) / 60_000 * this.#perMinute);
     b.at = now;
     this.#buckets.set(key, b);
     if (b.left < 1) throw new Refusal(429, 'too_many_requests');

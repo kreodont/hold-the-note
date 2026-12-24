@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 // Everything a person writes is an opaque blob here. Readable columns are ids, dates, sizes and
-// the label the owner typed when creating the invitation.
+// the name on the invitation, typed by the owner or, with the choir link, by the person.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS users (
@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS invites (
   id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL, is_owner INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER,
   user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE) STRICT;
+-- The one link for the whole choir: no row, no way in. The link itself is sealed with the key of the owner who made it.
+CREATE TABLE IF NOT EXISTS choir (
+  id INTEGER PRIMARY KEY CHECK (id = 1), token_hash TEXT NOT NULL, sealed TEXT NOT NULL,
+  created_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0) STRICT;
 CREATE TABLE IF NOT EXISTS songs (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL,
   blob TEXT NOT NULL, version INTEGER NOT NULL, last_op TEXT NOT NULL, updated_at INTEGER NOT NULL,

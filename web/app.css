@@ -199,6 +199,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .item .cap .warn { color:var(--warn); }
 .linkbox { margin-top:10px; }
 .linkbox .link { font:14px ui-monospace, monospace; width:100%; background:#0b0f12; color:var(--muted); border:1px solid var(--line); border-radius:8px; padding:9px 10px; text-overflow:ellipsis; }
+button.wide { display:block; width:100%; min-height:52px; margin-top:14px; font-size:18px; }
+/* The first screen of a newcomer: saving the link comes before everything else. */
+.first h1 { font-size:26px; line-height:1.2; }
+.first .linkbox .row { flex-wrap:nowrap; }
+.first .linkbox button { flex:1; min-height:52px; font-size:17px; }
 button.danger { background:#a8322c; border-color:#d0463f; color:#fff; }
 .notice { border-left:3px solid var(--warn); padding:4px 0 4px 12px; margin:10px 0; }
 #toast { position:fixed; left:12px; right:12px; bottom:84px; z-index:20; max-width:560px; margin:0 auto; padding:11px 14px; border-radius:10px; background:#24303a; border:1px solid #3d4c58; text-align:center; }

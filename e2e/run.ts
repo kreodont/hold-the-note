@@ -51,7 +51,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     const personal = await me.locator('input.link').inputValue();
     assert.match(personal, /#k=/); assert.equal(me.url(), personal, 'a bookmark made here is the personal link');
     await shot(me, '01-entered');
-    await click(me, 'Мои песни');
+    await click(me, 'Петь →'); await click(me, 'Мои песни');
     await me.getByText('Здесь будут твои песни').waitFor();
     assert.ok(!me.url().includes('#'), 'no key in the address elsewhere');
     await shot(me, '02-library-empty');
@@ -151,6 +151,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
 
     // 8. The second person: invitation, then a shared song.
     await click(me, 'Мои песни'); await click(me, 'Приглашения');
+    await me.getByText('Личное приглашение').click();
     await me.getByLabel('Для кого приглашение').fill('Участник 2'); await click(me, 'Создать приглашение');
     const invite2 = await me.locator('input.link').inputValue();
     await shot(me, '11-people');
@@ -166,6 +167,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await you.goto(shared);
     await you.getByText('Сначала войди').waitFor();
     await you.getByLabel('Ссылка').fill(invite2); await click(you, 'Войти');
+    await you.getByText('Сохрани свою личную ссылку').waitFor(); await click(you, 'Петь →');
     await you.getByText('Забрать себе и петь').waitFor();
     await shot(you, '13-accept');
     await click(you, 'Забрать себе и петь');

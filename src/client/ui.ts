@@ -56,10 +56,10 @@ export async function copy(text: string) {
   try { await navigator.clipboard.writeText(text); say('Скопировано'); }
   catch { say('Не получилось скопировать. Нажми на ссылку и удерживай.', true); }
 }
-export function linkBox(url: string, text: string): HTMLElement {
+export function linkBox(url: string, text: string, label = 'Отправить'): HTMLElement {
   const field = h('input', { class: 'link', readOnly: true, value: url, 'aria-label': 'Ссылка' });
   field.addEventListener('focus', () => field.select());
-  const share = 'share' in navigator && button('Отправить', async () => {
+  const share = 'share' in navigator && button(label, async () => {
     try { await navigator.share({ text: text + '\n' + url }); } catch (e) { if ((e as Error).name !== 'AbortError') throw e; }
   }, 'primary');
   return h('div', { class: 'linkbox' }, field, h('div', { class: 'row' }, share, button('Скопировать', () => copy(url), share ? '' : 'primary')));

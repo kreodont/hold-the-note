@@ -1,4 +1,4 @@
-import { account, acceptNewKey, api, ApiError, dropNewKey, Offline, prepareNewKey } from './account.ts';
+import { account, acceptNewKey, api, ApiError, dropNewKey, Offline, prepareNewKey, who } from './account.ts';
 import { CannotOpen, accountFrom, context, derive, newId, open, randomToken, seal, sha256, type GroupKey, type GroupSong, type ShareNote, type StoredSong } from '../shared/crypto.ts';
 import { formatSong, parseSong, type Song } from '../shared/song.ts';
 
@@ -64,6 +64,16 @@ async function rebuild(rows = read<Row[]>('htn-songs', [])) {
   listener();
 }
 
+/** Songs for the whole choir. They come only to those who have entered, and stay on the device for the next opening. */
+export type Common = { id: string; song: Song };
+export let common: Common[] = [];
+const readCommon = (list: { id: string; text: string }[]) => list.flatMap(({ id, text }) => { const { song } = parseSong(text); return song ? [{ id, song }] : []; });
+export async function loadCommon() {
+  const { songs: list } = await api<{ songs: { id: string; text: string }[] }>('GET', '/api/common');
+  common = readCommon(list);
+  cache('htn-common', list);
+}
+
 let sending: Promise<void> | null = null;
 const send = () => sending ??= sendAll().finally(() => { sending = null; });
 async function sendAll() {
@@ -101,7 +111,7 @@ export async function sync() {
   if (waitingCount() && !trouble) await send();
   const a = account;
   try {
-    const [s, g] = await Promise.all([api<{ songs: Row[] }>('GET', '/api/songs'), api<{ groups: RawGroup[] }>('GET', '/api/groups')]);
+    const [s, g] = await Promise.all([api<{ songs: Row[] }>('GET', '/api/songs'), api<{ groups: RawGroup[] }>('GET', '/api/groups'), loadCommon()]);
     if (a !== account) return;
     cache('htn-songs', s.songs); cache('htn-groups', g.groups);
     await rebuild(s.songs);
@@ -110,7 +120,7 @@ export async function sync() {
     await rebuild();
   }
 }
-export const loadLocal = () => rebuild();
+export const loadLocal = () => { common = readCommon(read('htn-common', [])); return rebuild(); };
 
 export async function saveSong(id: string | null, song: Song): Promise<string> {
   const target = id ?? newId(), blob = await seal(account!.vault, context.song(target), { text: formatSong(song) });
@@ -175,13 +185,23 @@ export async function shareWithGroup(g: Group, source: string, song: Song) {
 }
 export async function removeFromGroup(g: Group, id: string) { await api('DELETE', `/api/groups/${g.id}/songs/${id}`); await sync(); }
 
+/** The link for the whole choir. The server knows only its hash; the owner's own key opens the copy to show again. */
+export type Choir = { sealed: string; created_at: number; used: number; limit: number };
+export const choirLink = (token: string) => `${location.origin}/#c=${token}`;
+export const openChoir = (c: Choir) => open<string>(account!.vault, context.choir, c.sealed).catch(() => null);
+export async function newChoirLink() {
+  const token = randomToken();
+  await api('PUT', '/api/choir', { token_hash: await sha256(token), sealed: await seal(account!.vault, context.choir, token) });
+}
+
 /** Re-seals everything with a fresh key. The old personal link and all assistants stop working. */
 export async function changeKey() {
   await sync();
   if (waitingCount()) throw new Error('Сначала дождись, пока все песни отправятся на сервер.');
   const old = account!;
   const [s, sh, g] = await Promise.all([api<{ songs: Row[] }>('GET', '/api/songs'), api<{ shares: { id: string; note: string }[] }>('GET', '/api/shares'), api<{ groups: RawGroup[] }>('GET', '/api/groups')]);
-  const next = await accountFrom(prepareNewKey());
+  const { choir } = who().owner ? await api<{ choir: Choir | null }>('GET', '/api/people') : { choir: null };
+  const token = choir && await openChoir(choir), next = await accountFrom(prepareNewKey());
   const again = async (ctx: string, blob: string) => seal(next.vault, ctx, await open(old.vault, ctx, blob));
   try {
     const body = {
@@ -189,6 +209,7 @@ export async function changeKey() {
       songs: await Promise.all(s.songs.map(async r => ({ id: r.id, version: r.version, blob: await again(context.song(r.id), r.blob) }))),
       shares: await Promise.all(sh.shares.map(async r => ({ id: r.id, note: await again(context.shareNote(r.id), r.note) }))),
       groups: await Promise.all(g.groups.map(async r => ({ id: r.id, group_key: await again(context.groupKey(r.id), r.group_key) }))),
+      ...(token ? { choir: { sealed: await seal(next.vault, context.choir, token), created_at: choir!.created_at } } : {}),
     };
     await api('POST', '/api/rotate', body);
   } catch (e) {
