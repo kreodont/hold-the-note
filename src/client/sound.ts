@@ -126,9 +126,11 @@ function startVoice(c: AudioContext, midi: number, at: number): Voice {
 const SHORT_PRESS = 250;
 type Press = { id: number | string; since: number; len: number; at: number; lifted?: boolean; voice?: Voice };
 let press: Press | null = null;
-export function holdButton(el: HTMLElement, note: () => { midi: number; len: number }) {
+/** `onHold` is told once a press has become a long one. */
+export function holdButton(el: HTMLElement, note: () => { midi: number; len: number }, onHold?: () => void) {
   const start = async (id: Press['id']) => {
     const mine = hush(), { midi, len } = note(), p: Press = press = { id, since: performance.now(), len, at: 0 };
+    if (onHold) setTimeout(() => { if (press === p) onHold(); }, SHORT_PRESS);
     try {
       const c = await audio(); // the very first touch may wait here: phones allow sound only once the finger is lifted
       if (mine !== turn) return;

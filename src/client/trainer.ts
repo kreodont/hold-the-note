@@ -311,7 +311,8 @@ function setRecording(on: boolean) {
   $('start').textContent = on ? 'Стоп' : 'Начать';
   $('start').classList.toggle('recording', on);
 }
-async function startRecording() {
+/** `here`: the singer has already chosen the note, stay on it. */
+async function startRecording(here = false) {
   $('start').disabled = true; // until the microphone answers
   try {
     microphone(true);
@@ -326,7 +327,7 @@ async function startRecording() {
   } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
   samples = []; best = 0; holdStart = null; lastTs = null; startedAt = performance.now();
   say('');
-  if (mode === 'song') loadPhrase(phraseIdx);
+  if (here) { tail = null; needAttack = false; noteStartedAt = null; } else if (mode === 'song') loadPhrase(phraseIdx);
   setRecording(true);
   raf = requestAnimationFrame(tick);
 }
@@ -377,7 +378,8 @@ export function startTrainer(list: Choice[]) {
   if (!sounds.value) sounds.value = 'tone';
   sounds.onchange = () => { localStorage.setItem('sustain-sound', sounds.value); chooseSound(sounds.value); };
   chooseSound(sounds.value);
-  holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }));
+  // Holding the note means singing along with it.
+  holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }), () => { if (!recording && !$('start').disabled) void startRecording(true); });
   $('playPhrase').onclick = () => {
     const p = PHRASES[phraseIdx]!;
     led = true;
