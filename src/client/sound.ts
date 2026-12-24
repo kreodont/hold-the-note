@@ -60,13 +60,20 @@ export function hush(): number {
   voices = []; press = null;
   return ++turn;
 }
-export async function playNotes(notes: { midi: number; len: number }[]) {
+/** Whether a sample is heard, queued or held. */
+export const sounding = () => voices.length > 0 || press !== null;
+/** `onNote` is told when each note begins to sound, unless something else has silenced them. */
+export async function playNotes(notes: { midi: number; len: number }[], onNote?: (k: number) => void) {
   const mine = hush();
   try {
     const c = await audio();
     if (mine !== turn) return;
     let at = c.currentTime + 0.05;
-    for (const n of notes) { startVoice(c, n.midi, at).end(at + n.len); at += n.len + 0.05; } // a short gap for repeated notes
+    for (const [k, n] of notes.entries()) {
+      startVoice(c, n.midi, at).end(at + n.len);
+      if (onNote) setTimeout(() => { if (mine === turn) onNote(k); }, (at - c.currentTime) * 1000);
+      at += n.len + 0.05; // a short gap for repeated notes
+    }
   } catch { /* sound is not available now */ }
 }
 
@@ -111,6 +118,7 @@ function startVoice(c: AudioContext, midi: number, at: number): Voice {
     },
   };
   voices.push(voice);
+  src.onended = () => { voices = voices.filter(v => v !== voice); };
   return voice;
 }
 

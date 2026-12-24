@@ -1,7 +1,8 @@
 // The trainer itself: look and behaviour are those of the original single-page version.
 import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
 import { detectPitch } from './pitch.ts';
-import { audio, chooseSound, holdButton, hush, microphone, playNotes } from './sound.ts';
+import { Quiet } from './quiet.ts';
+import { audio, chooseSound, holdButton, hush, microphone, playNotes, sounding } from './sound.ts';
 import { $ as byId } from './ui.ts';
 
 const $ = (id: string) => byId<any>(id);
@@ -145,6 +146,13 @@ function jumpTo(k: number) {
   renderPhrase();
 }
 
+/** Singing along with the phrase: the note to sing is the one that sounds now, what was missed does not count. */
+function follow(k: number) {
+  if (!recording || noteIdx > k) return;
+  if (noteIdx < k) jumpTo(k);
+  holdStart = null; needAttack = false; // the sample itself separates repeated notes
+}
+
 // A sung note counts once it stays in the corridor for the chosen time. A repeated pitch needs a
 // fresh attack, so one long note cannot pass several syllables in a single breath.
 function noteDone(skipped: boolean) {
@@ -192,6 +200,7 @@ function tick(ts: number) {
   const f = detectPitch(buf, rate);
   const t = (ts - startedAt) / 1000, dt = lastTs ? (ts - lastTs) / 1000 : 0;
   lastTs = ts;
+  quiet.heard(!!f, performance.now());
   if (f) {
     const m = 69 + 12 * Math.log2(f / 440), cents = centsOff(f), r = Math.round(m);
     samples.push({ t, cents, dt });
@@ -279,9 +288,11 @@ function resized() {
   drawGraph();
 }
 
-let recording = false;
+let recording = false, quiet = new Quiet(0), watch: ReturnType<typeof setInterval> | undefined;
 function setRecording(on: boolean) {
   recording = on;
+  clearInterval(watch);
+  if (on) { quiet = new Quiet(performance.now()); watch = setInterval(watchQuiet, 500); } // a timer: a hidden page gets no frames
   $('start').textContent = on ? 'Стоп' : 'Начать';
   $('start').classList.toggle('recording', on);
 }
@@ -302,6 +313,14 @@ async function startRecording() {
   if (mode === 'song') loadPhrase(phraseIdx);
   setRecording(true);
   raf = requestAnimationFrame(tick);
+}
+/** The singer forgot to press Stop. */
+function watchQuiet() {
+  const now = performance.now();
+  if (sounding()) quiet.alive(now);
+  if (!quiet.over(now)) return;
+  stopRecording();
+  $('songMsg').textContent = 'Остановил: полминуты было тихо.';
 }
 export function stopRecording() {
   hush();
@@ -343,8 +362,13 @@ export function startTrainer(list: Choice[]) {
   sounds.onchange = () => { localStorage.setItem('sustain-sound', sounds.value); chooseSound(sounds.value); };
   chooseSound(sounds.value);
   holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }));
-  $('playPhrase').onclick = () => { const p = PHRASES[phraseIdx]!; void playNotes(p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! }))); };
+  $('playPhrase').onclick = () => {
+    const p = PHRASES[phraseIdx]!;
+    loadPhrase(phraseIdx); // the sample begins with the first note, so does the singer
+    void playNotes(p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! })), follow);
+  };
   $('start').onclick = () => recording ? stopRecording() : startRecording();
+  for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => quiet.alive(performance.now()), true);
   navigator.mediaDevices?.addEventListener?.('devicechange', listMics);
   void listMics();
   updateZone();
