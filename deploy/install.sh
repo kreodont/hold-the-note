@@ -18,7 +18,7 @@ BEFORE="$(neighbours)"; echo "Neighbours before:"; echo "$BEFORE"
 if [ "$ACTION" = install ]; then npm run check; npm test; npm run build; fi
 PACK="$(mktemp -d)"; trap 'rm -rf "$PACK"' EXIT
 FILES=(deploy); [ "$ACTION" = install ] && FILES+=(dist)
-COPYFILE_DISABLE=1 tar -czf "$PACK/htn.tar.gz" "${FILES[@]}"
+COPYFILE_DISABLE=1 tar --no-xattrs -czf "$PACK/htn.tar.gz" "${FILES[@]}"
 gcloud compute scp "${GCLOUD_FLAGS[@]}" "$PACK/htn.tar.gz" "$INSTANCE:/tmp/htn.tar.gz"
 gcloud compute ssh "$INSTANCE" "${GCLOUD_FLAGS[@]}" --command "set -e; D=\$(mktemp -d); trap 'rm -rf \$D' EXIT; tar -xzf /tmp/htn.tar.gz -C \$D; rm /tmp/htn.tar.gz; sudo bash \$D/deploy/server.sh $ACTION"
 
