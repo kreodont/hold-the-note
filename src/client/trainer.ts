@@ -1,6 +1,7 @@
 // The trainer itself: look and behaviour are those of the original single-page version.
 import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
 import { detectPitch } from './pitch.ts';
+import { audio, chooseSound, cutNote, holdButton, startVoice } from './sound.ts';
 import { $ as byId } from './ui.ts';
 
 const $ = (id: string) => byId<any>(id);
@@ -82,15 +83,34 @@ function renderPhrase() {
   const p = PHRASES[phraseIdx]!;
   $('songTitle').textContent = `${current.song.title} · ${p.section} · фраза ${phraseIdx + 1} из ${PHRASES.length}`;
   $('lyric').textContent = p.text; $('lyric').hidden = !p.text;
-  $('chips').replaceChildren(...p.notes.map((m, k) => {
-    const el = document.createElement('span');
+  // Chips are rebuilt only for another phrase or key, so a tap or keyboard focus survives a note change.
+  const labels = p.notes.map(m => latin(m + shift())), key = JSON.stringify([current.id, phraseIdx, labels, p.syl]);
+  if ($('chips').dataset.key !== key) {
+    $('chips').dataset.key = key;
+    $('chips').replaceChildren(...labels.map((label, k) => {
+      const el = document.createElement('button'), syl = document.createElement('span'), nt = document.createElement('span');
+      el.type = 'button'; el.onclick = () => jumpTo(k);
+      syl.className = 'syl'; syl.textContent = p.syl[k]!;
+      nt.className = 'nt'; nt.textContent = label;
+      el.append(syl, nt);
+      return el;
+    }));
+  }
+  [...$('chips').children].forEach((el: Element, k) => {
     el.className = 'chip' + (k < noteIdx ? (phraseLog[k] === null ? ' skip' : ' done') : k === noteIdx ? ' now' : '');
-    const syl = document.createElement('span'), nt = document.createElement('span');
-    syl.className = 'syl'; syl.textContent = p.syl[k]!;
-    nt.className = 'nt'; nt.textContent = latin(m + shift());
-    el.append(syl, nt);
-    return el;
-  }));
+    if (k === noteIdx) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+  });
+}
+/** A tap on a syllable: the phrase goes on from it, what was passed over does not count. */
+function jumpTo(k: number) {
+  clearTimeout(advanceTimer);
+  const before = target();
+  while (phraseLog.length < k) phraseLog.push(null);
+  phraseLog.length = noteIdx = k;
+  holdStart = null; noteStartedAt = null;
+  needAttack = recording && target() === before; // a note already being held does not count for the new one
+  $('songMsg').textContent = '';
+  renderPhrase();
 }
 
 // A sung note counts once it stays in the corridor for the chosen time. A repeated pitch needs a
@@ -109,7 +129,7 @@ function noteDone(skipped: boolean) {
   if (more) advanceTimer = setTimeout(() => loadPhrase(phraseIdx + 1), 1800);
 }
 
-let ctx: AudioContext | undefined, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, raf = 0, startedAt = 0;
+let rate = 0, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, raf = 0, startedAt = 0;
 let samples: Sample[] = [], lastTs: number | null = null, holdStart: number | null = null, best = 0;
 
 async function listMics() {
@@ -127,21 +147,6 @@ function updateZone() {
   Object.assign($('zone').style, { left: (50 - w) + '%', width: (2 * w) + '%' });
 }
 
-async function audio(): Promise<AudioContext> {
-  ctx = ctx || new AudioContext();
-  if (ctx.state !== 'running') await ctx.resume();
-  return ctx;
-}
-function tone(c: AudioContext, midi: number, at: number, len: number) {
-  const osc = c.createOscillator(), gain = c.createGain();
-  osc.type = 'triangle'; osc.frequency.value = midiFreq(midi);
-  gain.gain.setValueAtTime(0, at);
-  gain.gain.linearRampToValueAtTime(0.25, at + 0.04);
-  gain.gain.setValueAtTime(0.25, at + Math.max(0.05, len - 0.08));
-  gain.gain.linearRampToValueAtTime(0, at + len);
-  osc.connect(gain).connect(c.destination);
-  osc.start(at); osc.stop(at + len + 0.05);
-}
 const sampleDuration = () => need() * 1.25;
 
 function centsOff(freq: number) {
@@ -152,7 +157,7 @@ function centsOff(freq: number) {
 }
 function tick(ts: number) {
   analyser.getFloatTimeDomainData(buf);
-  const f = detectPitch(buf, ctx!.sampleRate);
+  const f = detectPitch(buf, rate);
   const t = (ts - startedAt) / 1000, dt = lastTs ? (ts - lastTs) / 1000 : 0;
   lastTs = ts;
   if (f) {
@@ -245,7 +250,7 @@ async function startRecording() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('этот браузер не даёт доступ к микрофону, открой страницу в Safari или Chrome');
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(mic ? { deviceId: { exact: mic } } : {}) } });
     void listMics();
-    analyser = c.createAnalyser(); analyser.fftSize = 4096;
+    rate = c.sampleRate; analyser = c.createAnalyser(); analyser.fftSize = 4096;
     buf = new Float32Array(analyser.fftSize);
     c.createMediaStreamSource(stream).connect(analyser);
   } catch (e) { alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
@@ -255,6 +260,7 @@ async function startRecording() {
   raf = requestAnimationFrame(tick);
 }
 export function stopRecording() {
+  cutNote();
   if (!recording) return;
   cancelAnimationFrame(raf);
   stream?.getTracks().forEach(t => t.stop());
@@ -286,11 +292,16 @@ export function startTrainer(list: Choice[]) {
   $('mic').onchange = () => localStorage.setItem('sustain-mic', $('mic').value);
   $('tol').oninput = () => { localStorage.setItem('sustain-tol', String(tol())); updateZone(); drawGraph(); };
   $('note').onchange = () => localStorage.setItem('sustain-note', $('note').value);
-  $('play').onclick = async () => { const c = await audio(); tone(c, target(), c.currentTime, mode === 'song' ? sampleDuration() : 2); };
+  const sounds = $('sound') as HTMLSelectElement;
+  sounds.value = localStorage.getItem('sustain-sound') || 'tone';
+  if (!sounds.value) sounds.value = 'tone';
+  sounds.onchange = () => { localStorage.setItem('sustain-sound', sounds.value); chooseSound(sounds.value); };
+  chooseSound(sounds.value);
+  holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }));
   $('playPhrase').onclick = async () => {
     const c = await audio(), p = PHRASES[phraseIdx]!;
     let at = c.currentTime + 0.05;
-    p.notes.forEach((m, k) => { const len = sampleDuration() * p.beats[k]!; tone(c, m + shift(), at, len); at += len + 0.05; }); // a short gap for repeated notes
+    p.notes.forEach((m, k) => { const len = sampleDuration() * p.beats[k]!; startVoice(c, m + shift(), at).end(at + len); at += len + 0.05; }); // a short gap for repeated notes
   };
   $('start').onclick = () => recording ? stopRecording() : startRecording();
   navigator.mediaDevices?.addEventListener?.('devicechange', listMics);

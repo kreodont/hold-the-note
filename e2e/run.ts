@@ -53,6 +53,18 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
       };
       Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: get, enumerateDevices: async () => [], addEventListener() {} } });
     }, readFileSync(mic).toString('base64'));
+    // Everything on its way to the speakers also goes to an analyser the test can read.
+    await ctx.addInitScript(() => {
+      const connect = AudioNode.prototype.connect as any, taps = new WeakMap<BaseAudioContext, AnalyserNode>();
+      AudioNode.prototype.connect = function (this: AudioNode, to: any, ...rest: any[]) {
+        if (to instanceof AudioDestinationNode && to.context instanceof AudioContext) {
+          let tap = taps.get(to.context);
+          if (!tap) { tap = to.context.createAnalyser(); taps.set(to.context, tap); connect.call(tap, to); (window as any).__tap = tap; }
+          return connect.call(this, tap);
+        }
+        return connect.call(this, to, ...rest);
+      } as any;
+    });
     ctx.on('page', p => { p.on('pageerror', e => problems.push('pageerror ' + e.message)); p.on('console', m => { if (m.type() === 'error') problems.push('console ' + m.text()); }); });
     return ctx;
   };
@@ -167,6 +179,20 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await me.getByText('Проба (альт) · Куплет · фраза 1 из 2').waitFor();
     assert.ok(await me.locator('#start').evaluate(e => { const r = e.getBoundingClientRect(); return r.bottom <= innerHeight && r.top > 0; }), 'the main button is on the screen');
     await shot(me, '09-song');
+    // The three sounds, the held note and tapping a syllable, measured at the speakers' input.
+    const loud = () => me.evaluate(() => { const a = (window as any).__tap as AnalyserNode, b = new Float32Array(a.fftSize); a.getFloatTimeDomainData(b); return Math.sqrt(b.reduce((x, v) => x + v * v, 0) / b.length); });
+    await me.locator('#settings summary').click();
+    for (const [name, file] of [['tone', ''], ['piano', 'piano.mp3'], ['choir', 'choir.mp3']] as const) {
+      await Promise.all([file ? me.waitForResponse(r => r.url().endsWith('/sounds/' + file) && r.status() === 200) : null, me.locator('#sound').selectOption(name)]);
+      await me.waitForTimeout(file ? 1500 : 100);
+      await me.locator('#play').hover(); await me.mouse.down(); await me.waitForTimeout(1500);
+      const held = await loud(); await me.mouse.up(); await me.waitForTimeout(500); const after = await loud();
+      assert.ok(held > 0.01 && after < 0.002, `${name}: held ${held}, released ${after}`);
+    }
+    await me.locator('#sound').selectOption('tone'); await me.locator('#settings summary').click();
+    await me.locator('.chip').nth(2).click();
+    assert.equal(await me.locator('.chip.skip').count(), 2); await me.locator('.chip').nth(0).click(); assert.equal(await me.locator('.chip.skip').count(), 0);
+    step('tone, piano and choir sound while held; a syllable can be tapped');
     await me.locator('#start').click();
     await me.locator('.chip.done').nth(1).waitFor({ timeout: 20_000 });
     assert.equal(await me.locator('#start').innerText(), 'Стоп');

@@ -1,0 +1,23 @@
+Sounds of the "Hold the note" trainer
+=====================================
+
+piano.mp3
+  Source:  Salamander Grand Piano V3, a Yamaha C5 recorded by Alexander Holm
+           https://github.com/sfzinstruments/SalamanderGrandPiano (velocity layer 10)
+           https://archive.org/details/SalamanderGrandPianoV3
+  License: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+           https://creativecommons.org/licenses/by/3.0/
+  Changes: one microphone, every third semitone from C2 to C6, each note retuned,
+           decay slightly evened, shortened with a fade-out, joined into one mp3.
+
+choir.mp3
+  Source:  VocalSet: A Singing Voice Dataset (version 1.1) by Julia Wilkins, Prem Seetharaman,
+           Alison Wahl and Bryan Pardo, ISMIR 2018
+           https://doi.org/10.5281/zenodo.1442513
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+           https://creativecommons.org/licenses/by/4.0/
+  Changes: straight, soft and loud notes on the vowel "a" by up to 19 singers were cut out, tuned,
+           moved to the needed pitch with the vowel colour kept, looped, mixed 7 to 9 voices
+           per note with a light artificial hall, joined into one mp3.
+
+The authors do not endorse this page. These two adapted files stay under the same licenses.

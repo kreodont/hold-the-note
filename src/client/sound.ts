@@ -1,0 +1,127 @@
+// The sample the singer hears: a plain tone, a piano or a choir singing "a".
+// One mp3 per sound holds a recording for every third semitone from C2 to C6: `at` is where it
+// starts, `len` how long it lasts; choir recordings are seamless loops. Sources: sounds/LICENSE.txt.
+type Bank = { file: string; gain: number; attack: number; release: number; loop?: boolean; at: number[]; len: number[]; buffer?: AudioBuffer; loading?: boolean };
+const SOUNDS: Record<string, Bank> = {
+  piano: {
+    file: '/sounds/piano.mp3', gain: 1.0, attack: 0.003, release: 0.12,
+    at: [0.06, 9.14, 17.97, 26.55, 34.88, 42.96, 50.79, 58.37, 65.7, 72.78, 79.435, 85.665, 91.47, 96.85, 101.805, 106.335, 110.44],
+    len: [9.0, 8.75, 8.5, 8.25, 8.0, 7.75, 7.5, 7.25, 7.0, 6.57499, 6.15, 5.72499, 5.3, 4.87499, 4.45, 4.02499, 3.6],
+  },
+  choir: {
+    file: '/sounds/choir.mp3', gain: 0.751, attack: 0.12, release: 0.18, loop: true,
+    at: [0.15, 4.1194, 7.9806, 11.578, 15.178, 18.8339, 22.4702, 26.0675, 29.6675, 33.3234, 36.9597, 40.7976, 44.3976, 48.0535, 51.9646, 55.8025, 59.4025],
+    len: [3.66937, 3.56125, 3.29735, 3.3, 3.35594, 3.33626, 3.29735, 3.3, 3.35594, 3.33626, 3.53789, 3.3, 3.35594, 3.61107, 3.53789, 3.3, 3.30147],
+  },
+};
+const TONE = { gain: 0.25, attack: 0.04, release: 0.08 };
+
+let ctx: AudioContext | undefined, chosen = 'tone';
+export async function audio(): Promise<AudioContext> {
+  if (!ctx) {
+    const c = ctx = new AudioContext();
+    c.addEventListener('statechange', () => { if (c.state !== 'running') cutNote(); }); // a phone call
+  }
+  if (ctx.state !== 'running') await ctx.resume();
+  return ctx;
+}
+
+/** Loaded only when chosen; until then, or if loading fails, the tone plays. */
+async function loadSound() {
+  const bank = SOUNDS[chosen];
+  if (!bank || bank.buffer || bank.loading) return;
+  bank.loading = true;
+  try {
+    const r = await fetch(bank.file);
+    if (r.ok) bank.buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await r.arrayBuffer());
+  } catch { /* the tone stays, the next press tries again */ }
+  bank.loading = false;
+}
+export function chooseSound(name: string) { chosen = name; void loadSound(); }
+
+/** Starts a note; end(t) makes it fade out so that it is silent at t (or as soon as the fade allows). */
+export function startVoice(c: AudioContext, midi: number, at: number) {
+  const bank = SOUNDS[chosen], sampled = bank?.buffer, gain = c.createGain();
+  const { gain: level, attack, release } = sampled ? bank : TONE;
+  let src: AudioBufferSourceNode | OscillatorNode, endAt = Infinity;
+  if (bank && sampled) {
+    const k = Math.max(0, Math.min(bank.at.length - 1, Math.round((midi - 36) / 3))), from = bank.at[k]!, len = bank.len[k]!;
+    const s = src = c.createBufferSource();
+    s.buffer = sampled;
+    s.playbackRate.value = Math.pow(2, (midi - 36 - 3 * k) / 12);
+    if (bank.loop) { s.loop = true; s.loopStart = from; s.loopEnd = from + len; s.start(at, from); } else s.start(at, from, len);
+  } else {
+    void loadSound();
+    const s = src = c.createOscillator();
+    s.type = 'triangle'; s.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
+    s.start(at);
+  }
+  gain.gain.setValueAtTime(0, at);
+  gain.gain.linearRampToValueAtTime(level, at + attack);
+  src.connect(gain).connect(c.destination);
+  const levelAt = (t: number) => level * Math.max(0, Math.min(1, (t - at) / attack, (endAt - t) / release));
+  return {
+    end(t = 0) {
+      if (c.state !== 'running') gain.disconnect(); // interrupted: do not come back later
+      const from = Math.max(c.currentTime, t - release), v = levelAt(from);
+      if (from >= endAt) return;
+      gain.gain.cancelScheduledValues(from);
+      gain.gain.setValueAtTime(v, from);
+      endAt = from + release * Math.max(v / level, 0.1);
+      gain.gain.linearRampToValueAtTime(0, endAt);
+      src.stop(endAt + 0.05);
+    },
+  };
+}
+
+// The note button sounds while it is held; a short press plays the usual sample.
+const SHORT_PRESS = 250;
+type Press = { id: number | string; since: number; len: number; at: number; lifted?: boolean; cut?: boolean; voice?: ReturnType<typeof startVoice> };
+let press: Press | null = null, noteVoice: ReturnType<typeof startVoice> | null = null;
+export function cutNote() {
+  if (press) press.cut = true;
+  noteVoice?.end();
+  press = noteVoice = null;
+}
+export function holdButton(el: HTMLElement, note: () => { midi: number; len: number }) {
+  const start = async (id: Press['id']) => {
+    cutNote();
+    const { midi, len } = note(), p: Press = press = { id, since: performance.now(), len, at: 0 };
+    try {
+      const c = await audio(); // the very first touch may wait here: phones allow sound only once the finger is lifted
+      if (p.cut) return;
+      p.at = c.currentTime;
+      p.voice = noteVoice = startVoice(c, midi, p.at);
+      if (p.lifted) p.voice.end(p.at + len);
+    } catch { /* sound is not available now */ }
+  };
+  const lift = (id: Press['id']) => {
+    if (press?.id !== id) return;
+    const p = press;
+    press = null; p.lifted = true;
+    if (!p.voice) audio().catch(() => {});
+    else p.voice.end(performance.now() - p.since < SHORT_PRESS ? p.at + p.len : 0);
+  };
+  const cutPress = () => { if (press) cutNote(); }, cutPointer = (e: PointerEvent) => { if (press?.id === e.pointerId) cutNote(); };
+  const playKey = (e: KeyboardEvent) => e.key === ' ' || e.key === 'Enter';
+  el.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    const at = e.target as HTMLElement;
+    if (at.hasPointerCapture(e.pointerId)) at.releasePointerCapture(e.pointerId); // to notice the finger leaving
+    void start(e.pointerId);
+  });
+  el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  el.addEventListener('pointerleave', cutPointer);
+  addEventListener('pointerup', e => lift(e.pointerId), true);
+  addEventListener('pointercancel', cutPointer, true);
+  el.addEventListener('keydown', e => { if (playKey(e)) { e.preventDefault(); if (!e.repeat) void start('key'); } });
+  el.addEventListener('keyup', e => { if (playKey(e)) { e.preventDefault(); lift('key'); } });
+  el.addEventListener('click', e => { if (!e.detail) { void start('click'); lift('click'); } }); // screen readers
+  el.addEventListener('blur', cutPress);
+  addEventListener('blur', cutPress);
+  addEventListener('pagehide', cutNote);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cutNote(); });
+  // Any earlier tap on the page already allows sound, so that the first long press is heard at once.
+  addEventListener('pointerup', () => { audio().catch(() => {}); }, { once: true });
+}

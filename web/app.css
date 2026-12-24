@@ -32,6 +32,7 @@ canvas { width:100%; height:175px; display:block; background:#0b0f12; border-rad
 .lyric { font-size:22px; margin:4px 0 12px; }
 .chips { display:flex; flex-wrap:wrap; gap:8px; }
 .chip { display:flex; flex-direction:column; align-items:center; gap:2px; min-width:48px; padding:6px 10px; border-radius:8px; background:#0b0f12; border:1px solid var(--line); font-variant-numeric:tabular-nums; }
+button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; cursor:pointer; touch-action:manipulation; }
 .chip .syl { font-size:17px; }
 .chip .nt { font-size:12px; color:var(--muted); }
 .chip.done { background:#163a1d; border-color:#2b6e3f; color:#9fe0a8; }
@@ -47,6 +48,9 @@ canvas { width:100%; height:175px; display:block; background:#0b0f12; border-rad
 .actionbar { position:sticky; bottom:0; z-index:5; display:flex; gap:10px; padding:12px 0; background:linear-gradient(transparent, var(--bg) 30%); }
 .actionbar button { flex:1; padding:12px 8px; white-space:nowrap; }
 .actionbar #start { flex:1.6; font-weight:700; }
+/* Held down on a phone, the note button must not select text, open a menu or scroll. */
+.actionbar { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+#play { touch-action:none; }
 /* On a phone the settings fold away, everything fits one column and the main buttons stay at the bottom. */
 @media (max-width:640px){
   main { padding:14px 12px 20px; }
@@ -66,7 +70,7 @@ canvas { width:100%; height:175px; display:block; background:#0b0f12; border-rad
   .results { grid-template-columns:1fr 1fr; }
   .lyric { font-size:19px; margin:2px 0 8px; }
   .chips { gap:5px; }
-  .chip { min-width:40px; padding:4px 6px; }
+  .chip { min-width:44px; padding:4px 6px; }
   .chip .syl { font-size:15px; }
   .nav { grid-template-columns:repeat(4,1fr); }
   .nav button { padding:9px 4px; font-size:14px; }

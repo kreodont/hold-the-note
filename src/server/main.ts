@@ -27,7 +27,7 @@ if (command === 'invite-owner') {
   console.error('commands: invite-owner [name], backup FILE; without a command the server starts');
   process.exit(2);
 } else {
-  const types: Record<string, string> = { 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'app.css': 'text/css; charset=utf-8', 'icon.png': 'image/png', 'icon.svg': 'image/svg+xml' };
+  const types: Record<string, string> = { 'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'app.css': 'text/css; charset=utf-8', 'icon.png': 'image/png', 'icon.svg': 'image/svg+xml', 'sounds/piano.mp3': 'audio/mpeg', 'sounds/choir.mp3': 'audio/mpeg', 'sounds/LICENSE.txt': 'text/plain; charset=utf-8' };
   const assets: Record<string, Asset> = {};
   for (const [name, type] of Object.entries(types)) {
     const file = join(here, 'public', name);

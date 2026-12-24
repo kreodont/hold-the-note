@@ -7,6 +7,7 @@
 <title>Держи ноту</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.png">
+<link rel="license" href="/sounds/LICENSE.txt">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -23,6 +24,7 @@
     <details id="settings" class="settings"><summary>Настройки</summary>
       <div class="controls">
         <label class="pick">Микрофон <select id="mic"><option value="">Системный по умолчанию</option></select></label>
+        <label>Звук <select id="sound"><option value="tone">Тон</option><option value="piano">Пианино</option><option value="choir">Хор «а»</option></select></label>
         <label data-mode="song">Тональность <select id="shift"></select></label>
         <label data-mode="song">Держать <select id="need"><option value="0.3">0,3 с</option><option value="0.5">0,5 с</option><option value="1">1 с</option><option value="2">2 с</option></select></label>
         <label><input id="exactOct" type="checkbox"> Точная октава</label>

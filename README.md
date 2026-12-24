@@ -19,6 +19,8 @@ PLAYWRIGHT_BROWSERS_PATH=node_modules/.browsers npm run e2e            # both en
 - **Sharing.** A link opens one song and can be revoked; a group is a shelf several people see.
 - **Assistants** use `/mcp` (Streamable HTTP) and sign in with OAuth on the trainer's own page, or with a key made in "Мой агент".
 
+The sample can be a tone, a piano or a choir; the recordings are CC BY, see [web/sounds/LICENSE.txt](web/sounds/LICENSE.txt).
+
 What is protected and what is not: [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Settings

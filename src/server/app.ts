@@ -84,7 +84,7 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
   const routes: [string, RegExp, string, Handler][] = [
     ['GET', /^\/$/, '/', page('index.html')],
     ['GET', /^\/oauth\/authorize$/, '/oauth/authorize', page('index.html')],
-    ['GET', /^\/(app\.js|app\.css|icon\.png|icon\.svg)$/, '/asset', c => page(c.args[0]!)(c)],
+    ['GET', /^\/(app\.js|app\.css|icon\.png|icon\.svg|sounds\/(?:piano\.mp3|choir\.mp3|LICENSE\.txt))$/, '/asset', c => page(c.args[0]!)(c)],
     ['GET', /^\/health$/, '/health', ({ res }) => { db.get('SELECT 1'); sendJson(res, 200, { ok: true }); }],
 
     ['POST', /^\/api\/claim$/, '/api/claim', async c => {
