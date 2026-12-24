@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Держи ноту</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main id="trainer">
+  <div class="top"><h1>Держи ноту</h1><button id="openLibrary">Мои песни</button></div>
+  <div class="muted intro">Выбери ноту, послушай её и тяни голосом. Видно, на сколько центов ты уходишь и сколько держишься в коридоре.</div>
+
+  <div class="tabs"><button id="modeNote">Одна нота</button><button id="modeSong">Песня</button></div>
+
+  <div class="panel controls">
+    <label data-mode="note" class="pick">Нота <select id="note"></select></label>
+    <label data-mode="song" class="pick">Песня <select id="song"></select></label>
+    <label data-mode="song" class="pick">Фраза <select id="phrase"></select></label>
+    <details id="settings" class="settings"><summary>Настройки</summary>
+      <div class="controls">
+        <label class="pick">Микрофон <select id="mic"><option value="">Системный по умолчанию</option></select></label>
+        <label data-mode="song">Тональность <select id="shift"></select></label>
+        <label data-mode="song">Держать <select id="need"><option value="0.3">0,3 с</option><option value="0.5">0,5 с</option><option value="1">1 с</option><option value="2">2 с</option></select></label>
+        <label><input id="exactOct" type="checkbox"> Точная октава</label>
+        <label>Коридор ±<span id="tolVal">20</span> центов <input id="tol" type="range" min="5" max="50" step="5" value="20"></label>
+      </div>
+    </details>
+  </div>
+
+  <div class="panel" data-mode="song">
+    <div class="cap" id="songTitle"></div>
+    <div class="lyric" id="lyric"></div>
+    <div class="chips" id="chips"></div>
+    <div id="songMsg" class="muted"></div>
+    <div class="nav">
+      <button id="prevPhrase">← Фраза</button>
+      <button id="restartPhrase">Заново</button>
+      <button id="skipNote">Пропуск</button>
+      <button id="nextPhrase">Фраза →</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="live">
+      <div><div class="big" id="sung">—</div><div id="sungName" class="sub">&nbsp;</div><div class="cap">что поёшь</div></div>
+      <div><div class="big" id="cents">—</div><div class="cap">отклонение, центы</div></div>
+      <div><div class="big" id="hold">0,0</div><div class="cap">держишь сейчас, с</div></div>
+    </div>
+    <div id="needle"><div id="zone"></div><div id="mark"></div></div>
+    <div class="scale"><span>−100</span><span>−50</span><span>0</span><span>+50</span><span>+100</span></div>
+    <div class="plot-title">Сейчас <span>последние 6 с</span></div>
+    <canvas id="graph" width="1640" height="350" aria-label="Последние шесть секунд"></canvas>
+    <div class="plot-title">История <span id="elapsed">0,0 с</span></div>
+    <canvas id="overview" width="1640" height="152" aria-label="Вся попытка"></canvas>
+  </div>
+
+  <div class="panel">
+    <div class="results">
+      <div><div class="big" id="rTotal">0,0</div><div class="cap">пел, с</div></div>
+      <div><div class="big" id="rIn">0%</div><div class="cap">в коридоре</div></div>
+      <div><div class="big" id="rBest">0,0</div><div class="cap">лучший отрезок, с</div></div>
+      <div><div class="big" id="rDev">—</div><div class="cap">средний уход, центы</div></div>
+    </div>
+  </div>
+  <div class="actionbar">
+    <button id="play">▶ Нота</button>
+    <button id="playPhrase" data-mode="song">▶ Фраза</button>
+    <button id="start" class="primary">Начать</button>
+  </div>
+</main>
+<main id="view" hidden></main>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

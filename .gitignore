@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+*.db
+*.db-*
+e2e/out/
+test/private/
+*.m4a
+*.wav
+private-songs*.json

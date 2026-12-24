@@ -1,0 +1,303 @@
+// The trainer itself: look and behaviour are those of the original single-page version.
+import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
+import { detectPitch } from './pitch.ts';
+import { $ as byId } from './ui.ts';
+
+const $ = (id: string) => byId<any>(id);
+const NAMES = ['До', 'До♯', 'Ре', 'Ре♯', 'Ми', 'Фа', 'Фа♯', 'Соль', 'Соль♯', 'Ля', 'Ля♯', 'Си'];
+// Russian names spell the octave out: "Ля♯ 3" reads as the third octave, while A#3 is the small one.
+const OCTAVES: Record<number, string> = { 1: 'контроктавы', 2: 'большой', 3: 'малой', 4: 'первой', 5: 'второй', 6: 'третьей' };
+const midiFreq = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+const ruName = (m: number) => `${NAMES[((m % 12) + 12) % 12]} ${OCTAVES[Math.floor(m / 12) - 1] || ''}`.trim();
+const fmt = (x: number, d = 1) => x.toFixed(d).replace('.', ',');
+
+export type Choice = { id: string; shelf: string; song: Song };
+type Row = { section: string; text: string; notes: number[]; beats: number[]; syl: string[] };
+type Sample = { t: number; cents: number | null; dt: number };
+
+let choices: Choice[] = [], PHRASES: Row[] = [], current: Choice;
+const need = () => +$('need').value;
+const tol = () => +$('tol').value;
+const shift = () => +$('shift').value;
+const songKey = (key: string) => `${key}-${current.id}`;
+let mode = 'song', phraseIdx = 0, noteIdx = 0, noteStartedAt: number | null = null, needAttack = false;
+let phraseLog: (number | null)[] = [], advanceTimer: ReturnType<typeof setTimeout> | undefined;
+const songNote = () => PHRASES[phraseIdx]!.notes[noteIdx];
+const target = () => mode === 'song' ? (songNote() ?? PHRASES[phraseIdx]!.notes.at(-1)!) + shift() : +$('note').value;
+
+/** The library changed. Singing goes on undisturbed unless the current song itself is different. */
+export function setSongs(list: Choice[]) {
+  choices = list;
+  const sel = $('song') as HTMLSelectElement;
+  sel.replaceChildren();
+  for (const shelf of new Set(list.map(c => c.shelf))) {
+    const group = document.createElement('optgroup');
+    group.label = shelf;
+    for (const c of list) if (c.shelf === shelf) group.append(new Option(c.song.title, c.id));
+    sel.append(group);
+  }
+  const wanted = current?.id ?? localStorage.getItem('sustain-song'), next = list.find(c => c.id === wanted);
+  if (current && next && formatSong(next.song) === formatSong(current.song)) { current = next; sel.value = next.id; return; }
+  selectSong(next?.id ?? list[0]!.id, !!next || !wanted);
+  if (mode === 'song') loadPhrase(phraseIdx);
+}
+function selectSong(id: string, remember = true) {
+  current = choices.find(c => c.id === id) ?? choices[0]!;
+  $('song').value = current.id;
+  if (remember) localStorage.setItem('sustain-song', current.id);
+  PHRASES = current.song.sections.flatMap(s => s.phrases.map(p => ({
+    section: s.name, text: phraseText(p), notes: p.notes.map(n => n.midi), beats: p.notes.map(n => n.beats), syl: p.notes.map(n => chipText(n.syllable)),
+  })));
+  $('phrase').replaceChildren();
+  let group: HTMLOptGroupElement | null = null;
+  for (const [n, p] of PHRASES.entries()) {
+    if (group?.label !== p.section) { group = document.createElement('optgroup'); group.label = p.section; $('phrase').append(group); }
+    group.append(new Option(`${n + 1}. ${p.text || p.notes.map(latin).join(' ')}`, String(n)));
+  }
+  $('shift').value = localStorage.getItem(songKey('sustain-shift')) ?? current.song.shift;
+  phraseIdx = Math.min(PHRASES.length - 1, Number(localStorage.getItem(songKey('sustain-phrase'))) || 0);
+}
+export function singSong(id: string) {
+  if (!choices.some(c => c.id === id)) return false;
+  selectSong(id); setMode('song');
+  return true;
+}
+
+function setMode(m: string) {
+  mode = m; localStorage.setItem('sustain-mode', m);
+  $('modeNote').classList.toggle('on', m === 'note'); $('modeSong').classList.toggle('on', m === 'song');
+  document.querySelectorAll<HTMLElement>('[data-mode]').forEach(el => { el.hidden = el.dataset.mode !== m; });
+  if (m === 'song') loadPhrase(phraseIdx);
+}
+function loadPhrase(n: number) {
+  clearTimeout(advanceTimer);
+  phraseIdx = Math.max(0, Math.min(PHRASES.length - 1, n));
+  localStorage.setItem(songKey('sustain-phrase'), String(phraseIdx));
+  $('phrase').value = phraseIdx;
+  noteIdx = 0; phraseLog = []; holdStart = null; needAttack = false; noteStartedAt = null;
+  $('songMsg').textContent = '';
+  renderPhrase();
+}
+function renderPhrase() {
+  const p = PHRASES[phraseIdx]!;
+  $('songTitle').textContent = `${current.song.title} · ${p.section} · фраза ${phraseIdx + 1} из ${PHRASES.length}`;
+  $('lyric').textContent = p.text; $('lyric').hidden = !p.text;
+  $('chips').replaceChildren(...p.notes.map((m, k) => {
+    const el = document.createElement('span');
+    el.className = 'chip' + (k < noteIdx ? (phraseLog[k] === null ? ' skip' : ' done') : k === noteIdx ? ' now' : '');
+    const syl = document.createElement('span'), nt = document.createElement('span');
+    syl.className = 'syl'; syl.textContent = p.syl[k]!;
+    nt.className = 'nt'; nt.textContent = latin(m + shift());
+    el.append(syl, nt);
+    return el;
+  }));
+}
+
+// A sung note counts once it stays in the corridor for the chosen time. A repeated pitch needs a
+// fresh attack, so one long note cannot pass several syllables in a single breath.
+function noteDone(skipped: boolean) {
+  const p = PHRASES[phraseIdx]!;
+  phraseLog[noteIdx] = skipped ? null : (lastTs! - noteStartedAt!) / 1000;
+  const prev = p.notes[noteIdx];
+  noteIdx++; holdStart = null; noteStartedAt = lastTs;
+  needAttack = noteIdx < p.notes.length && p.notes[noteIdx] === prev;
+  renderPhrase();
+  if (noteIdx < p.notes.length) return;
+  const hit = phraseLog.filter((x): x is number => x !== null), secs = hit.reduce((a, x) => a + x, 0);
+  const more = phraseIdx + 1 < PHRASES.length;
+  $('songMsg').textContent = `Фраза спета: ${hit.length} из ${p.notes.length} нот, ${fmt(secs)} с.` + (more ? ' Дальше следующая.' : ' Это конец выписанной части.');
+  if (more) advanceTimer = setTimeout(() => loadPhrase(phraseIdx + 1), 1800);
+}
+
+let ctx: AudioContext | undefined, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, raf = 0, startedAt = 0;
+let samples: Sample[] = [], lastTs: number | null = null, holdStart: number | null = null, best = 0;
+
+async function listMics() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  const saved = localStorage.getItem('sustain-mic') || '';
+  const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default');
+  const sel = $('mic') as HTMLSelectElement;
+  sel.length = 1;
+  mics.forEach((d, n) => sel.add(new Option(d.label || `Микрофон ${n + 1} (название появится после первого запуска)`, d.deviceId)));
+  sel.value = [...sel.options].some(o => o.value === saved) ? saved : '';
+}
+function updateZone() {
+  $('tolVal').textContent = tol();
+  const w = tol() / 200 * 100;
+  Object.assign($('zone').style, { left: (50 - w) + '%', width: (2 * w) + '%' });
+}
+
+async function audio(): Promise<AudioContext> {
+  ctx = ctx || new AudioContext();
+  if (ctx.state !== 'running') await ctx.resume();
+  return ctx;
+}
+function tone(c: AudioContext, midi: number, at: number, len: number) {
+  const osc = c.createOscillator(), gain = c.createGain();
+  osc.type = 'triangle'; osc.frequency.value = midiFreq(midi);
+  gain.gain.setValueAtTime(0, at);
+  gain.gain.linearRampToValueAtTime(0.25, at + 0.04);
+  gain.gain.setValueAtTime(0.25, at + Math.max(0.05, len - 0.08));
+  gain.gain.linearRampToValueAtTime(0, at + len);
+  osc.connect(gain).connect(c.destination);
+  osc.start(at); osc.stop(at + len + 0.05);
+}
+const sampleDuration = () => need() * 1.25;
+
+function centsOff(freq: number) {
+  // By default compare with the target in the nearest octave; "Точная октава" turns that off.
+  let cents = 1200 * Math.log2(freq / midiFreq(target()));
+  if (!$('exactOct').checked) cents -= 1200 * Math.round(cents / 1200);
+  return cents;
+}
+function tick(ts: number) {
+  analyser.getFloatTimeDomainData(buf);
+  const f = detectPitch(buf, ctx!.sampleRate);
+  const t = (ts - startedAt) / 1000, dt = lastTs ? (ts - lastTs) / 1000 : 0;
+  lastTs = ts;
+  if (f) {
+    const m = 69 + 12 * Math.log2(f / 440), cents = centsOff(f), r = Math.round(m);
+    samples.push({ t, cents, dt });
+    $('sung').textContent = latin(r);
+    $('sungName').textContent = ruName(r);
+    $('cents').textContent = (cents > 0 ? '+' : '') + Math.round(cents);
+    $('cents').style.color = Math.abs(cents) <= tol() ? 'var(--ok)' : Math.abs(cents) <= 2 * tol() ? 'var(--warn)' : 'var(--bad)';
+    const mark = $('mark'); mark.style.display = 'block';
+    mark.style.left = (50 + Math.max(-100, Math.min(100, cents)) / 2) + '%';
+    if (Math.abs(cents) > tol()) { holdStart = null; needAttack = false; }
+    else if (holdStart === null && !needAttack) holdStart = t;
+  } else {
+    samples.push({ t, cents: null, dt });
+    $('sung').textContent = '—'; $('sungName').textContent = '\u00a0'; $('cents').textContent = '—'; $('cents').style.color = '';
+    $('mark').style.display = 'none';
+    holdStart = null; needAttack = false;
+  }
+  const hold = holdStart === null ? 0 : t - holdStart;
+  if (mode === 'song' && noteIdx < PHRASES[phraseIdx]!.notes.length) {
+    noteStartedAt = noteStartedAt ?? ts;
+    if (hold >= need()) noteDone(false);
+  }
+  best = Math.max(best, hold);
+  $('hold').textContent = fmt(hold);
+  updateResults(); drawGraph();
+  raf = requestAnimationFrame(tick);
+}
+function updateResults() {
+  const voiced = samples.filter((s): s is Sample & { cents: number } => s.cents !== null);
+  const total = voiced.reduce((a, s) => a + s.dt, 0);
+  const inside = voiced.filter(s => Math.abs(s.cents) <= tol()).reduce((a, s) => a + s.dt, 0);
+  $('rTotal').textContent = fmt(total);
+  $('rIn').textContent = total ? Math.round(100 * inside / total) + '%' : '0%';
+  $('rBest').textContent = fmt(best);
+  $('rDev').textContent = voiced.length ? Math.round(voiced.reduce((a, s) => a + Math.abs(s.cents), 0) / voiced.length) : '—';
+}
+function drawGraph() {
+  const end = samples.at(-1)?.t ?? 0, start = Math.max(0, end - 6);
+  let first = samples.length;
+  while (first && samples[first - 1]!.t >= start) first--;
+  drawStrip($('graph'), start, 6, Math.max(0, first - 1));
+  drawStrip($('overview'), 0, Math.max(6, end), 0, start);
+  $('elapsed').textContent = fmt(end) + ' с';
+}
+function drawStrip(cv: HTMLCanvasElement, start: number, span: number, first: number, highlight = 0) {
+  const g = cv.getContext('2d')!, W = cv.width, H = cv.height, limit = tol();
+  g.clearRect(0, 0, W, H);
+  const y = (c: number) => H / 2 - (Math.max(-100, Math.min(100, c)) / 100) * (H / 2 - 10);
+  g.fillStyle = '#4fc04f22'; g.fillRect(0, y(limit), W, y(-limit) - y(limit));
+  if (highlight > 0) {
+    const x = highlight / span * W;
+    g.fillStyle = '#ffffff10'; g.fillRect(x, 0, W - x, H);
+    g.fillStyle = '#ffffff66'; g.fillRect(x, 0, 2, H);
+  }
+  g.strokeStyle = '#2a3238'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+  if (!samples.length) return;
+  g.lineWidth = 4; g.beginPath();
+  let prev: { t: number; cents: number } | null = null, color = '';
+  for (let i = first; i < samples.length; i++) {
+    const s = samples[i]!;
+    if (s.cents === null) { prev = null; continue; }
+    const x = (s.t - start) / span * W, next = Math.abs(s.cents) <= limit ? '#4fc04f' : '#e3b341';
+    if (next !== color) {
+      g.stroke(); g.beginPath(); g.strokeStyle = color = next;
+      if (prev) g.moveTo((prev.t - start) / span * W, y(prev.cents));
+    }
+    if (prev) g.lineTo(x, y(s.cents)); else g.moveTo(x, y(s.cents));
+    prev = { t: s.t, cents: s.cents };
+  }
+  g.stroke();
+  if (prev && cv.id === 'graph') {
+    g.fillStyle = color; g.beginPath();
+    g.arc(Math.min(W - 8, (prev.t - start) / span * W), y(prev.cents), 8, 0, 2 * Math.PI);
+    g.fill();
+  }
+}
+
+let recording = false;
+function setRecording(on: boolean) {
+  recording = on;
+  $('start').textContent = on ? 'Стоп' : 'Начать';
+  $('start').classList.toggle('recording', on);
+}
+async function startRecording() {
+  $('start').disabled = true; // until the microphone answers
+  try {
+    const c = await audio(), mic = $('mic').value;
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('этот браузер не даёт доступ к микрофону, открой страницу в Safari или Chrome');
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(mic ? { deviceId: { exact: mic } } : {}) } });
+    void listMics();
+    analyser = c.createAnalyser(); analyser.fftSize = 4096;
+    buf = new Float32Array(analyser.fftSize);
+    c.createMediaStreamSource(stream).connect(analyser);
+  } catch (e) { alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
+  samples = []; best = 0; holdStart = null; lastTs = null; startedAt = performance.now();
+  if (mode === 'song') loadPhrase(phraseIdx);
+  setRecording(true);
+  raf = requestAnimationFrame(tick);
+}
+export function stopRecording() {
+  if (!recording) return;
+  cancelAnimationFrame(raf);
+  stream?.getTracks().forEach(t => t.stop());
+  setRecording(false);
+  $('mark').style.display = 'none'; $('hold').textContent = '0,0';
+}
+
+export function startTrainer(list: Choice[]) {
+  // C2 … C6 covers bass to soprano; A3 is a comfortable default for a male voice.
+  for (let m = 36; m <= 84; m++) $('note').add(new Option(`${ruName(m)} (${latin(m)})`, String(m)));
+  $('note').value = localStorage.getItem('sustain-note') || 57;
+  $('tol').value = localStorage.getItem('sustain-tol') || 20;
+  for (let k = 2; k >= -12; k--) $('shift').add(new Option(k === 0 ? 'как в оригинале' : k === -12 ? 'на октаву ниже' : `${k > 0 ? '+' : '−'}${Math.abs(k)} полутон.`, String(k)));
+  $('need').value = localStorage.getItem('sustain-need') || '0.5';
+  $('exactOct').checked = localStorage.getItem('sustain-exact') === '1';
+  mode = localStorage.getItem('sustain-mode') || 'note';
+
+  $('modeNote').onclick = () => setMode('note');
+  $('modeSong').onclick = () => setMode('song');
+  $('phrase').onchange = () => loadPhrase(+$('phrase').value);
+  $('song').onchange = () => { selectSong($('song').value); loadPhrase(phraseIdx); };
+  $('shift').onchange = () => { localStorage.setItem(songKey('sustain-shift'), String(shift())); renderPhrase(); };
+  $('need').onchange = () => localStorage.setItem('sustain-need', $('need').value);
+  $('exactOct').onchange = () => localStorage.setItem('sustain-exact', $('exactOct').checked ? '1' : '0');
+  $('prevPhrase').onclick = () => loadPhrase(phraseIdx - 1);
+  $('nextPhrase').onclick = () => loadPhrase(phraseIdx + 1);
+  $('restartPhrase').onclick = () => loadPhrase(phraseIdx);
+  $('skipNote').onclick = () => { if (noteIdx < PHRASES[phraseIdx]!.notes.length) { lastTs = lastTs ?? performance.now(); noteStartedAt = noteStartedAt ?? lastTs; noteDone(true); } };
+  $('mic').onchange = () => localStorage.setItem('sustain-mic', $('mic').value);
+  $('tol').oninput = () => { localStorage.setItem('sustain-tol', String(tol())); updateZone(); drawGraph(); };
+  $('note').onchange = () => localStorage.setItem('sustain-note', $('note').value);
+  $('play').onclick = async () => { const c = await audio(); tone(c, target(), c.currentTime, mode === 'song' ? sampleDuration() : 2); };
+  $('playPhrase').onclick = async () => {
+    const c = await audio(), p = PHRASES[phraseIdx]!;
+    let at = c.currentTime + 0.05;
+    p.notes.forEach((m, k) => { const len = sampleDuration() * p.beats[k]!; tone(c, m + shift(), at, len); at += len + 0.05; }); // a short gap for repeated notes
+  };
+  $('start').onclick = () => recording ? stopRecording() : startRecording();
+  navigator.mediaDevices?.addEventListener?.('devicechange', listMics);
+  void listMics();
+  updateZone();
+  setSongs(list);
+  setMode(mode);
+  if (innerWidth > 640) $('settings').open = true;
+  drawGraph();
+}
