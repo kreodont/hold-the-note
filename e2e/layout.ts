@@ -32,9 +32,8 @@ function wrong(): string[] {
   if (page.scrollHeight > H || page.scrollWidth > W) out.push(`the page is ${page.scrollWidth}x${page.scrollHeight}`);
   scrollTo(0, 50); if (scrollY) out.push('the page scrolls'); scrollTo(0, 0);
   const name = (e: Element) => e.id || e.className || e.tagName, chips = document.getElementById('chips')!, box = chips.getBoundingClientRect();
-  const folded = document.getElementById('choose')!.hidden;
   const shown = [...root.querySelectorAll<HTMLElement>('button, select, canvas, #needle, .scale, .big, .cap, .sub, .plot-title, #lyric')].filter(e => e.offsetParent && !e.closest('#settings'));
-  for (const id of ['modeNote', 'modeSong', 'openLibrary', folded ? 'songTitle' : 'openSettings', 'songTitle', 'sung', 'cents', 'hold', 'needle', 'graph', 'overview', 'rTotal', 'rIn', 'rBest', 'rDev', 'play', 'start'])
+  for (const id of ['modeNote', 'modeSong', 'openLibrary', 'openSettings', 'songTitle', 'sung', 'cents', 'hold', 'needle', 'graph', 'overview', 'rTotal', 'rIn', 'rBest', 'rDev', 'play', 'start'])
     if (!shown.some(e => e.id === id)) out.push(`${id} is not shown`);
   for (const e of shown) {
     const r = e.getBoundingClientRect(), chip = chips.contains(e);

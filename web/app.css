@@ -58,7 +58,8 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
 #trainer .panel { margin-top:0; }
 #trainer :is(.top, .choose, .actionbar, .results) { flex:none; }
 #trainer > .side > .top { gap:8px 10px; }
-#trainer .tabs { margin-right:auto; }
+#openSettings { margin-right:auto; }
+#openSettings .gear { display:none; font-size:20px; line-height:1; }
 #trainer h1 { margin:0 10px 0 0; white-space:nowrap; }
 .choose { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; }
 .choose .pick { flex:1 1 40%; }
@@ -112,7 +113,9 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
   .choose .pick, .choose .pick:has(#song) { flex:1 1 0; }
   .choose .pick span, #trainer h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .choose .pick select { width:100%; }
-  .choose button { padding:8px 10px; font-size:15px; }
+  #openSettings { min-width:44px; min-height:40px; padding:0 10px; }
+  #openSettings .word { display:none; }
+  #openSettings .gear { display:inline; }
   .song { gap:5px; }
   .lyric { font-size:18px; line-height:1.3; -webkit-line-clamp:1; }
   .chips { gap:5px; }
@@ -155,13 +158,20 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
   #needle { height:26px; }
 }
 /* A small phone on its side. */
-@media (max-height:360px){ #trainer { --gap:4px; --edge:6px; } }
+@media (max-height:360px){
+  #trainer { --gap:4px; --edge:6px; }
+  #trainer > .side > .top { gap:6px; }
+  #trainer > .side > .top button { padding-inline:8px; font-size:14px; }
+  #openSettings { min-width:40px; }
+}
 /* A tall phone has room for the name of the page. */
 @media (max-width:640px) and (min-height:740px){
   #trainer { --gap:8px; }
-  #trainer h1 { position:static; width:auto; height:auto; clip-path:none; }
+  #trainer h1 { position:static; width:auto; height:auto; clip-path:none; flex:1 0 50%; }
   #trainer > .side > .top { flex-wrap:wrap; }
-  #trainer > .side > .top .tabs { order:1; width:100%; }
+  #trainer > .side > .top :is(.tabs, #openSettings) { order:1; }
+  #openSettings .word { display:inline; }
+  #openSettings .gear { display:none; }
   #trainer .panel:not(.choose, .results) { padding:10px 12px; }
 }
 /* Wide: what is chosen on the left, what is heard on the right. */
