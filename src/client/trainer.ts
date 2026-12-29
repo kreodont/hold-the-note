@@ -126,7 +126,7 @@ function renderPhrase() {
     $('chips').dataset.key = key;
     $('chips').replaceChildren(...labels.map((label, k) => {
       const el = document.createElement('button'), syl = document.createElement('span'), nt = document.createElement('span');
-      el.type = 'button'; el.onclick = () => { led = false; stopSong(); jumpTo(k); };
+      el.type = 'button'; el.onclick = () => { led = false; stopSong(); say(''); jumpTo(k); };
       syl.className = 'syl'; syl.textContent = p.syl[k]!;
       nt.className = 'nt'; nt.textContent = label;
       el.append(syl, nt);
@@ -157,49 +157,57 @@ function showCurrent() {
 /** A tap on a syllable: the phrase goes on from it, what was passed over does not count. */
 function jumpTo(k: number) {
   clearTimeout(advanceTimer);
-  while (phraseLog.length < k) phraseLog.push(whole && !recording ? undefined : null);
+  while (phraseLog.length < k) phraseLog.push(led && !recording ? undefined : null);
   phraseLog.length = noteIdx = k;
   holdStart = null; noteStartedAt = null; tail = null;
-  say('');
   renderPhrase();
 }
 
-/** Singing along with the phrase: the note to sing is the one that sounds now, what was missed does not count. */
+/** The sample of a phrase or of the whole song sounds. It leads: the screen goes after it, and the note to sing is
+    the one that sounds now, what was missed does not count. Without a microphone the syllables are only listened to. */
+let sample: 'phrase' | 'song' | null = null;
 let led = false; // until the singer picks another place
 function follow(k: number) {
-  if (!led || !recording || noteIdx > k) return;
+  if (!led) return;
+  if (!recording) { if (noteIdx !== k) jumpTo(k); return; }
+  if (noteIdx > k) return;
   if (noteIdx < k) { const late = tail; jumpTo(k); tail = late; }
   holdStart = null;
 }
-
-/** The whole song is playing: the screen goes after it from phrase to phrase, and a singer is led as by one phrase. */
-let whole = false;
-const stopSong = () => { if (whole) hush(); };
-function showWhole(on: boolean) {
-  whole = on;
-  $('playSong').textContent = on ? '■ Песня' : '▶ Песня';
-  $('playSong').classList.toggle('playing', on);
+const stopSong = () => { if (sample === 'song') hush(); };
+function showSample(now: typeof sample) {
+  sample = now; led = !!now;
+  $('playSong').textContent = now === 'song' ? '■ Песня' : '▶ Песня';
+  $('playSong').classList.toggle('playing', now === 'song');
+}
+function playSample(what: 'phrase' | 'song', notes: Parameters<typeof playNotes>[0], onNote: (k: number) => void) {
+  void startRecording('sample'); // before the first note: an iPhone changes its audio session now, not in the middle of the sample
+  void playNotes(notes, onNote, () => showSample(null));
+  showSample(what);
+}
+function playPhrase() {
+  const p = PHRASES[phraseIdx]!;
+  loadPhrase(phraseIdx); // the sample begins with the first note, so does the singer
+  playSample('phrase', p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! })), follow);
 }
 function playSong() {
-  if (whole) return hush();
+  if (sample === 'song') return hush();
   const beat = sampleDuration(); // also the time to breathe between the phrases
   const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), len: beat * p.beats[k]!, rest: k === p.notes.length - 1 ? beat : 0 })));
   all.at(-1)!.rest = 0;
-  led = true;
   loadPhrase(0);
-  void playNotes(all, i => {
+  playSample('song', all, i => {
     const { n, k } = all[i]!;
     if (n !== phraseIdx) { const late = tail; loadPhrase(n, true); tail = late; }
-    if (recording) follow(k); else if (noteIdx !== k) jumpTo(k);
-  }, () => showWhole(false));
-  showWhole(true);
+    follow(k);
+  });
 }
 
 /** A held note goes straight on into the next syllable of the same pitch, whose own time begins now; the sample
     sets the pace while it leads. */
 function carryOn(t: number) {
   const left = PHRASES[phraseIdx]!.notes.length - noteIdx;
-  const later = whole ? PHRASES.slice(phraseIdx + 1).reduce((a, p) => a + p.notes.length, 0) : 0;
+  const later = sample === 'song' ? PHRASES.slice(phraseIdx + 1).reduce((a, p) => a + p.notes.length, 0) : 0;
   if (!left || tail?.midi !== target() || (led && coming() >= left + later)) return;
   holdStart = tail.since; countFrom = t; tail = null;
 }
@@ -214,7 +222,7 @@ function noteDone(skipped: boolean) {
   renderPhrase();
   if (noteIdx < p.notes.length) return;
   const more = phraseIdx + 1 < PHRASES.length;
-  if (whole && more) return; // the song itself opens the next one
+  if (sample === 'song' && more) return; // the song itself opens the next one
   const hit = phraseLog.filter(x => typeof x === 'number'), secs = hit.reduce((a, x) => a + x, 0);
   say(`Фраза спета: ${hit.length} из ${p.notes.length} нот, ${fmt(secs)} с.` + (more ? ' Дальше следующая.' : ' Это конец выписанной части.'));
   if (more) advanceTimer = setTimeout(() => { const last = tail; loadPhrase(phraseIdx + 1); tail = last; }, 1800);
@@ -362,26 +370,40 @@ function setRecording(on: boolean) {
   $('start').textContent = on ? 'Стоп' : 'Начать';
   $('start').classList.toggle('recording', on);
 }
-/** `here`: the singer has already chosen the note, stay on it. A song that is playing keeps its place too. */
-async function startRecording(here = false) {
-  $('start').disabled = true; // until the microphone answers
+/** Who has asked for the microphone, until it answers. A sample asks only for as long as it sounds. */
+type Asker = 'button' | 'note' | 'sample';
+let asker: Asker | null = null;
+async function startRecording(by: Asker) {
+  if (recording) return;
+  if (asker) { if (asker === 'sample') asker = by; return; }
+  asker = by;
+  $('start').disabled = true;
   try {
-    microphone(true);
+    microphone(true, true);
     const c = await audio(), mic = $('mic').value;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('этот браузер не даёт доступ к микрофону, открой страницу в Safari или Chrome');
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(mic ? { deviceId: { exact: mic } } : {}) } });
+    by = asker;
+    if (by === 'sample' && !sample) { stream.getTracks().forEach(t => t.stop()); microphone(false); return; }
+    microphone(true);
     void listMics();
     audio().catch(() => {}); // a phone may pause the sound while it turns the microphone on
     rate = c.sampleRate; analyser = c.createAnalyser(); analyser.fftSize = Leak.length;
     buf = new Float32Array(Leak.length); sent = new Float32Array(Leak.length); leak = new Leak(rate);
     c.createMediaStreamSource(stream).connect(analyser);
-  } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
+  } catch (e) {
+    microphone(false);
+    if (asker !== 'sample') alert('Нет доступа к микрофону: ' + (e as Error).message);
+    else if (sample) say('Без записи: нет доступа к микрофону.');
+    return;
+  } finally { asker = null; $('start').disabled = false; }
   samples = []; best = 0; voiced = false; holdStart = null; countFrom = 0; lastTs = null; startedAt = performance.now();
   say('');
-  if (here || whole) {
+  // Whoever holds the note has already chosen the place, and a sample keeps its own.
+  if (by !== 'button' || led) {
     tail = null; noteStartedAt = null;
     // The phrase is over: the note that sounds is its last one, so that one is sung again.
-    if (here && mode === 'song' && noteIdx >= PHRASES[phraseIdx]!.notes.length) jumpTo(PHRASES[phraseIdx]!.notes.length - 1);
+    if (by === 'note' && mode === 'song' && noteIdx >= PHRASES[phraseIdx]!.notes.length) jumpTo(PHRASES[phraseIdx]!.notes.length - 1);
   } else if (mode === 'song') loadPhrase(phraseIdx);
   setRecording(true);
   raf = requestAnimationFrame(tick);
@@ -435,15 +457,10 @@ export function startTrainer(list: Choice[]) {
   sounds.onchange = () => { localStorage.setItem('sustain-sound', sounds.value); chooseSound(sounds.value); };
   chooseSound(sounds.value);
   // Holding the note means singing along with it.
-  holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }), () => { if (!recording && !$('start').disabled) void startRecording(true); });
-  $('playPhrase').onclick = () => {
-    const p = PHRASES[phraseIdx]!;
-    led = true;
-    loadPhrase(phraseIdx); // the sample begins with the first note, so does the singer
-    void playNotes(p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! })), follow);
-  };
+  holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }), () => void startRecording('note'));
+  $('playPhrase').onclick = playPhrase;
   $('playSong').onclick = playSong;
-  $('start').onclick = () => recording ? stopRecording() : startRecording();
+  $('start').onclick = () => recording ? stopRecording() : startRecording('button');
   for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => quiet.alive(performance.now()), true);
   navigator.mediaDevices?.addEventListener?.('devicechange', listMics);
   void listMics();

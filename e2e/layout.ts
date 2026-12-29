@@ -126,8 +126,9 @@ async function run(engine: typeof chromium) {
           for (const k of [9, 24, 39, 17, 0]) { await me.locator('.chip').nth(k).dispatchEvent('click'); await check(`${tag}-forty-${k}`, k === 24); }
           await me.locator('#phrase').selectOption('0');
         }
-        if (scene === 'song') { await me.locator('#playSong').click(); await me.getByText('■ Песня').waitFor(); await check(`${tag}-playing`); }
-        await me.locator('#start').click(); await me.locator('#start.recording').waitFor();
+        if (scene === 'song') { await me.locator('#playSong').click(); await me.getByText('■ Песня').waitFor(); await me.locator('#start.recording').waitFor(); await check(`${tag}-playing`); }
+        else await me.locator('#start').click();
+        await me.locator('#start.recording').waitFor();
         await me.waitForTimeout(scene === 'song' ? 2000 : 500);
         await check(`${tag}-${scene}-recording`);
         await me.locator('#start').click();

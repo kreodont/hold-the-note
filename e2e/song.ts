@@ -1,4 +1,5 @@
-// "▶ Песня": the sample of the whole song without a stop, the screen going after it. What the page hands to the
+// "▶ Песня": the sample of the whole song without a stop, the screen going after it; it and "▶ Фраза" turn the
+// recording on, and play on without a microphone. What the page hands to the
 // browser is written down with its exact times, so the pace is checked to a millisecond. Takes real time.
 //   node e2e/song.ts [chromium|webkit] [--part NAME] [--dist DIR]
 import assert from 'node:assert/strict';
@@ -17,9 +18,11 @@ const SHORT = 'Название: Проба\n\n[Куплет]\nраз два т�
 /** Three hundred notes in half a minute, and as many in more than five minutes. */
 const many = (title: string, beats: string) => `Название: ${title}\n\n[Песня]\n${Array(20).fill(Array.from({ length: 15 }, (_, k) => 'CDEFG'[k % 5] + '4' + beats).join(' ')).join('\n\n')}\n`;
 
-/** __notes: every note given to the browser; __log: every change of the screen, s of the page's clock; __sing: see legato.ts. */
-function spy() {
-  const w = window as any; w.__notes = []; w.__log = [];
+/** What the browser does when asked for the microphone; `late`: waits for the test to call __answer. */
+type Mic = 'given' | 'late' | 'refused' | 'none';
+/** __notes: every note given to the browser; __log: every change of the screen, s of the page's clock; __sing: see legato.ts; __asked: how many times for the microphone. */
+function spy(mic: Mic) {
+  const w = window as any; w.__notes = []; w.__log = []; w.__asked = 0; w.__mic = mic;
   type Note = { ctx: BaseAudioContext; pitch: number; at: number; end: number; cut: boolean };
   const notes = new WeakMap<AudioScheduledSourceNode, Note>();
   for (const kind of [OscillatorNode, AudioBufferSourceNode]) {
@@ -30,7 +33,9 @@ function spy() {
     } as any;
     kind.prototype.stop = function (this: any, at = 0) { const n = notes.get(this)!; n.cut = n.end < Infinity; n.end = at; return stop.call(this, at); } as any;
   }
-  navigator.mediaDevices.getUserMedia = async () => {
+  navigator.mediaDevices.getUserMedia = mic === 'none' ? undefined as any : async () => {
+    w.__asked++;
+    if (w.__mic === 'refused' || w.__mic === 'late' && !await new Promise(answer => { w.__answer = answer; })) throw new DOMException('Permission denied', 'NotAllowedError');
     const c = new AudioContext(), to = c.createMediaStreamDestination(), o = c.createOscillator(), level = c.createGain();
     await c.resume();
     o.type = 'triangle'; level.gain.value = 0; o.connect(level); level.connect(to); o.start();
@@ -42,7 +47,7 @@ function spy() {
         level.gain.setTargetAtTime(midi ? 0.3 : 0, at, 0.004); at += len;
       }
     };
-    return to.stream;
+    return w.__stream = to.stream;
   };
   addEventListener('DOMContentLoaded', () => new MutationObserver(() => {
     const now = w.__state();
@@ -52,14 +57,14 @@ function spy() {
 }
 
 type Note = { pitch: number; at: number; end: number; cut: boolean };
-type Stage = { p: Page; /** a song of the library */ song(title: string): Promise<void>; press(id: string): Promise<void>; state(): Promise<string>; log(): Promise<[string, number][]>; /** forgets what was, then gives what the page has started since, by its own clock */ clear(): Promise<void>; notes(): Promise<Note[]>; button(): Promise<string>; loud(): Promise<number>; reach(phrase: number): Promise<void>; record(): Promise<void>; sing(...notes: [number, number][]): Promise<void> };
+type Stage = { p: Page; /** a song of the library */ song(title: string): Promise<void>; press(id: string): Promise<void>; state(): Promise<string>; log(): Promise<[string, number][]>; /** forgets what was, then gives what the page has started since, by its own clock */ clear(): Promise<void>; notes(): Promise<Note[]>; button(): Promise<string>; loud(): Promise<number>; reach(phrase: number): Promise<void>; record(): Promise<void>; sing(...notes: [number, number][]): Promise<void>; /** the browser's own question is answered */ answer(yes: boolean): Promise<void>; asked(): Promise<number>; /** the recording: the button, whether the microphone is on, s drawn on the graph */ recorded(): Promise<{ button: string; on: boolean; long: number }>; message(): Promise<string>; dialogs: string[] };
 const near = (x: number, want: number, within: number, what: string) => assert.ok(Math.abs(x - want) <= within, `${what}: ${x.toFixed(3)}, not ${want.toFixed(3)}`);
 /** Every note begins 0.05 s after the one before it, and one beat later still where a phrase begins (`edges`: its first notes). */
 const paced = (all: Note[], lens: number[], edges: number[], beat: number) => all.slice(1).forEach((n, i) => near(n.at - all[i]!.at, lens[i]! + (edges.includes(i + 1) ? beat : 0) + 0.05, 0.002, `from note ${i + 1} to the next`));
 const DEFAULT = { need: '0.3', sound: 'tone' };
-type Case = { set?: Partial<typeof DEFAULT>; run(s: Stage): Promise<void> };
+type Case = { set?: Partial<typeof DEFAULT>; mic?: Mic; run(s: Stage): Promise<void> };
 const CASES: Record<string, Case> = {};
-for (const sound of ['tone', 'piano']) CASES[`as the phrases, ${sound}`] = { set: { need: '0.5', sound }, async run({ p, song, press, clear, notes, log, button, state }) {
+for (const [sound, mic, was] of [['tone', 'given', 'skip'], ['piano', 'refused', '-']] as const) CASES[`as the phrases, ${sound}, microphone ${mic}`] = { set: { need: '0.5', sound }, mic, async run({ p, song, press, clear, notes, log, button, state }) {
   await song('Проба'); await p.locator('#shift').evaluate((e: HTMLSelectElement) => { e.value = '-2'; e.dispatchEvent(new Event('change')); });
   const apart: Note[] = [], length = (n: Note) => n.end - n.at;
   for (const k of ['0', '1', '2']) { await p.locator('#phrase').selectOption(k); await clear(); await press('playPhrase'); await p.waitForTimeout(300); apart.push(...await notes()); }
@@ -70,12 +75,12 @@ for (const sound of ['tone', 'piano']) CASES[`as the phrases, ${sound}`] = { set
   assert.deepEqual(all.map(n => n.pitch), apart.map(n => n.pitch), 'the same notes in the same key and sound');
   all.forEach((n, i) => { near(length(n), length(apart[i]!), 0.002, `length of note ${i + 1}`); assert.ok(!n.cut, `note ${i + 1} was cut`); });
   paced(all, lens, [3, 5], 0.625);
-  // Only listening: what has sounded is neither sung nor missed.
+  // Recorded in silence, the notes are missed; without a microphone they are only listened to, neither sung nor missed.
   const seen = (await log()).slice(-8);
-  assert.deepEqual(seen.map(x => x[0]), ['0 now - -', '0 - now -', '0 - - now', '1 now -', '1 - now', '2 now - -', '2 - now -', '2 - - now']);
+  assert.deepEqual(seen.map(x => x[0]), ['0 now - -', `0 ${was} now -`, `0 ${was} ${was} now`, '1 now -', `1 ${was} now`, '2 now - -', `2 ${was} now -`, `2 ${was} ${was} now`]);
   seen.slice(1).forEach(([what, t], i) => near(t, all[i + 1]!.at, 0.15, `the screen comes to "${what}"`));
   near(await p.evaluate(() => performance.now() / 1000), all[7]!.end, 0.4, 'the button turns back when the song is over');
-  assert.equal(await state(), '2 - - now', 'the last phrase stays');
+  assert.equal(await state(), `2 ${was} ${was} now`, 'the last phrase stays');
 } };
 /** What stops the song, and where the screen is afterwards; `sounds`: it plays something itself. */
 type Stop = { act(s: Stage): Promise<void>; at: string; sounds?: number };
@@ -85,7 +90,7 @@ const hide = ({ p }: Stage) => p.evaluate(() => { Object.defineProperty(document
 const STOPS: Record<string, Stop> = {
   'the same button': { act: tap('playSong'), at: '1 now -' },
   'the note': { act: tap('play'), at: '1 now -', sounds: 1 },
-  'the phrase': { act: tap('playPhrase'), at: '1 now -', sounds: 2 },
+  'the phrase': { act: tap('playPhrase'), at: '1 skip now', sounds: 2 },
   'another song': { act: change('#song', 'elochka'), at: '' },
   'a phrase from the list': { act: change('#phrase', '2'), at: '2 now - -' },
   'the previous phrase': { act: tap('prevPhrase'), at: '0 now - -' },
@@ -130,8 +135,8 @@ CASES['singing along'] = { set: { need: '1' }, async run({ p, song, press, recor
   assert.equal(await p.locator('#start').textContent(), 'Стоп', 'the recording goes on');
   await press('playSong'); await p.waitForTimeout(500); await press('start'); assert.equal(await button(), '▶ Песня', '"Стоп" stops the song too');
 } };
-CASES['joining in the middle'] = { set: { need: '1' }, async run({ p, song, press, record, sing, clear, notes, reach, state, button, log }) {
-  await song('Проба'); await clear(); await press('playSong'); await reach(1); await record();
+CASES['joining in the middle'] = { set: { need: '1' }, mic: 'late', async run({ p, song, press, answer, sing, clear, notes, reach, state, button, log }) {
+  await song('Проба'); await clear(); await press('playSong'); await reach(1); await answer(true);
   assert.equal(await state(), '1 now -', 'the place is kept'); assert.equal(await button(), '■ Песня');
   await sing([64, 0.2], [65, 0]); await p.locator('.chip.done').waitFor({ timeout: 5000 }); await reach(2);
   assert.ok((await log()).some(x => x[0] === '1 skip done'), 'the voice counts'); assert.ok((await notes()).every(n => !n.cut));
@@ -143,10 +148,10 @@ CASES['three hundred notes'] = { async run({ p, song, press, clear, notes, state
   await p.waitForFunction(() => document.getElementById('playSong')!.textContent === '▶ Песня', undefined, { timeout: 40_000 });
   const all = await notes(); assert.equal(all.length, 300); assert.ok(all.every(n => !n.cut));
   paced(all, Array(300).fill(0.375 * 0.125), Array.from({ length: 19 }, (_, k) => 15 * (k + 1)), 0.375);
-  assert.equal(await state(), `19 ${'- '.repeat(14)}now`);
+  assert.equal(await state(), `19 ${'skip '.repeat(14)}now`);
 } };
-CASES['five minutes, in silence'] = { set: { need: '0.5' }, async run({ p, song, press, clear, record, notes, state, button }) {
-  await song('Длинная'); await clear(); await record(); await press('playSong');
+CASES['five minutes, in silence'] = { set: { need: '0.5' }, async run({ p, song, press, clear, notes, state, button }) {
+  await song('Длинная'); await clear(); await press('playSong');
   await p.waitForTimeout(1000); assert.ok((await notes()).length <= 18, 'only the nearest notes');
   await p.waitForTimeout(33_500);
   assert.equal(await p.locator('#start').textContent(), 'Стоп', 'the recording goes on while the song sounds'); assert.equal(await button(), '■ Песня');
@@ -155,9 +160,76 @@ CASES['five minutes, in silence'] = { set: { need: '0.5' }, async run({ p, song,
   assert.ok((await notes()).length < k + 20); await press('playSong'); assert.equal(await p.locator('#start').textContent(), 'Стоп');
 } };
 
+// "▶ Фраза" and "▶ Песня" ask for the microphone themselves; the sample does not wait for the answer.
+for (const [id, count] of [['playPhrase', 3], ['playSong', 8]] as const) CASES[`${id} records`] = { set: { need: '1' }, mic: 'late', async run({ p, song, press, clear, notes, state, button, loud, answer, asked, recorded, log, dialogs }) {
+  await song('Проба'); await press('prevPhrase'); await press('prevPhrase'); await clear();
+  const began = await p.evaluate(() => performance.now() / 1000); await press(id);
+  await p.waitForFunction(() => (window as any).__state() === '0 - now -', undefined, { timeout: 4000 });
+  assert.ok(await loud() > 0.01, 'the sample sounds while the browser asks'); assert.equal((await recorded()).button, 'Начать');
+  await answer(true); assert.equal(await state(), '0 - now -', 'the place is kept');
+  await p.waitForFunction(n => { const w = window as any, c = w.__tap.context, all = w.__notes.filter((x: any) => x.ctx === c); return all.length === n && all[n - 1].end < c.currentTime; }, count, { timeout: 15_000 });
+  await p.waitForTimeout(400);
+  const all = await notes(), lens = [1, 1, 1, 1, 2, 1, 1, 1].map(b => b * BEAT);
+  near(all[0]!.at, began, 0.5, 'the sample starts at once'); assert.ok(all.every(n => !n.cut), 'a note was cut'); paced(all, lens, [3, 5], BEAT);
+  assert.ok((await log()).some(x => x[0] === '0 - skip now'), 'recorded from the second note on');
+  assert.ok(await loud() < 0.002); assert.equal(await button(), '▶ Песня');
+  const first = await recorded(); assert.equal(first.button, 'Стоп', 'the recording goes on after the sample'); assert.ok(first.on);
+  for (const again of ['playSong', 'playPhrase']) {
+    await press(again); await p.waitForTimeout(500);
+    const now = await recorded(); assert.equal(now.button, 'Стоп'); assert.ok(now.long > first.long, 'the graph was started anew'); assert.equal(await asked(), 1, 'the recording was started again');
+  }
+  await press('playSong'); await p.waitForTimeout(300); await clear(); await press('start'); await p.waitForTimeout(1700);
+  const end = await recorded(); assert.equal(end.button, 'Начать'); assert.ok(!end.on, 'the microphone is let go');
+  assert.equal(await button(), '▶ Песня'); assert.ok(await loud() < 0.002, '"Стоп" stops the sample too'); assert.equal((await notes()).length, 0); assert.deepEqual(dialogs, []);
+} };
+CASES['stopped while the browser asks'] = { set: { need: '1' }, mic: 'late', async run({ p, song, press, answer, asked, recorded, loud, button, state, dialogs }) {
+  const drop: Record<string, () => Promise<unknown>> = {
+    'the song again': async () => { await press('playSong'); await p.waitForTimeout(500); await press('playSong'); },
+    'a short note': async () => { await press('playSong'); await p.waitForTimeout(500); await press('play'); },
+    'another mode': async () => { await press('playPhrase'); await p.waitForTimeout(500); await press('modeNote'); },
+    'the phrase is over': async () => { await press('playPhrase'); await p.waitForTimeout(4500); },
+  };
+  let n = 0;
+  for (const [what, act] of Object.entries(drop)) for (const yes of [true, false]) {
+    await song('Проба'); await act(); await p.waitForTimeout(200); if (what !== 'a short note') assert.ok(await loud() < 0.002, what);
+    assert.equal(await asked(), ++n); await p.evaluate(yes => (window as any).__answer(yes), yes); await p.waitForTimeout(600);
+    const { button: text, on } = await recorded(); assert.equal(text, 'Начать', `${what}: recording by itself`); assert.ok(!on, `${what}: the microphone is still on`);
+    assert.ok(await p.locator('#start').isEnabled()); assert.deepEqual(dialogs, []);
+  }
+  // Another sample before the answer: the question is the same, the answer is for the new one.
+  await song('Проба'); await press('playSong'); await p.waitForTimeout(300); await press('playSong'); await press('playPhrase'); await p.waitForTimeout(300);
+  await answer(true); assert.equal(await asked(), ++n); assert.equal(await state(), '0 now - -'); assert.ok(await loud() > 0.01); await press('start');
+  // Holding the note before the answer means singing, as without the song.
+  await song('Проба'); await press('playSong'); await p.waitForTimeout(300); await p.locator('#play').hover(); await p.mouse.down(); await p.waitForTimeout(500);
+  await answer(true); assert.equal(await asked(), ++n); assert.equal(await button(), '▶ Песня'); assert.ok(await loud() > 0.01); await p.mouse.up();
+} };
+for (const mic of ['refused', 'none'] as const) CASES[`only listening, microphone ${mic}`] = { set: { need: '0.5' }, mic, async run({ p, song, press, clear, notes, state, log, message, recorded, loud, button, reach, dialogs }) {
+  for (const id of ['playPhrase', 'playSong', 'playPhrase']) {
+    await song('Проба'); await press('prevPhrase'); await press('prevPhrase'); await clear(); await press(id); await p.waitForTimeout(400);
+    assert.ok(await loud() > 0.01, 'the sample sounds'); assert.match(await message(), /^Без записи/);
+    await p.waitForFunction(() => (window as any).__state() === '0 - - now', undefined, { timeout: 4000 }); assert.match(await message(), /^Без записи/, 'the line stays for the phrase');
+    if (id === 'playSong') { await reach(1); assert.equal(await message(), ''); await press(id); assert.equal(await button(), '▶ Песня'); }
+    else { await p.waitForTimeout(1000); assert.equal((await notes()).length, 3); assert.equal(await state(), '0 - - now'); }
+    assert.ok((await notes()).slice(0, 3).every(n => !n.cut)); assert.ok(!(await log()).some(x => /skip|done/.test(x[0])));
+    assert.equal((await recorded()).button, 'Начать'); assert.deepEqual(dialogs, [], 'no window for a listener');
+  }
+  await press('start'); await p.waitForTimeout(300); assert.equal(dialogs.length, 1); assert.match(dialogs[0]!, /^Нет доступа к микрофону/); assert.equal((await recorded()).button, 'Начать');
+  if (mic === 'none') return;
+  // Allowed in the settings of the browser and started by hand while the song plays: it leads from where it is.
+  await song('Проба'); await press('playSong'); await reach(1); await p.evaluate(() => { (window as any).__mic = 'given'; }); await clear();
+  await press('start'); await p.locator('#start.recording').waitFor(); assert.match(await state(), /^1 /, 'the place is kept'); assert.equal(await button(), '■ Песня');
+  await reach(2); assert.ok((await notes()).every(n => !n.cut)); assert.equal(dialogs.length, 1);
+} };
+CASES['forgotten after the phrase'] = { async run({ p, song, press, message, recorded }) {
+  await song('Проба'); await press('playPhrase'); const began = Date.now(); // sounds for 1.3 s
+  await p.waitForTimeout(28_000); assert.equal((await recorded()).button, 'Стоп');
+  await p.locator('#start:not(.recording)').waitFor({ timeout: 10_000 });
+  const took = (Date.now() - began) / 1000; assert.ok(took > 30.5 && took < 36, `stopped after ${took} s`); assert.match(await message(), /было тихо/); assert.ok(!(await recorded()).on);
+} };
+
 try {
   const only = after('--part'), dist = after('--dist') || 'dist', bad: string[] = [];
-  const queue = engines.flatMap(engine => Object.entries(CASES).filter(([n]) => n.includes(only)).map(([name, c]) => ({ engine, name, c }))).sort((a, b) => Number(/five|three/.test(b.name)) - Number(/five|three/.test(a.name)));
+  const queue = engines.flatMap(engine => Object.entries(CASES).filter(([n]) => n.includes(only)).map(([name, c]) => ({ engine, name, c }))).sort((a, b) => Number(/five|three|forgotten/.test(b.name)) - Number(/five|three|forgotten/.test(a.name)));
   const silent = voice(join(tmp, 'silent.wav'), [], 1);
   let n = 0;
   await Promise.all(Array.from({ length: 4 }, async () => {
@@ -166,15 +238,16 @@ try {
       try {
         const p = await browser.newPage({ viewport: { width: 1280, height: 800 } }); p.setDefaultTimeout(10_000);
         const { need, sound } = { ...DEFAULT, ...c.set };
-        await p.context().addInitScript(...await enter(origin, invite)); await p.context().addInitScript(spy);
+        await p.context().addInitScript(...await enter(origin, invite)); await p.context().addInitScript(spy, c.mic ?? 'given');
         await p.context().addInitScript(set => { try { for (const [k, v] of Object.entries(set)) localStorage.setItem(k, v); } catch { /* about:blank */ } }, { 'sustain-need': need, 'sustain-sound': sound, 'sustain-tol': '20', 'sustain-exact': '1' });
         const loaded = sound === 'tone' ? null : p.waitForResponse(r => r.url().endsWith(`/sounds/${sound}.mp3`));
         await p.goto(origin); await loaded; if (loaded) await p.waitForTimeout(1500);
         const click = (text: string) => p.getByRole('button', { name: text, exact: true }).first().click();
         await click('Мои песни');
         for (const text of [SHORT, many('Быстрая', ':0.125'), many('Длинная', '')]) { await click('Вписать ноты руками'); await p.locator('textarea').fill(text); await click('Сохранить'); await p.locator('.name', { hasText: /: (.*)/.exec(text)![1]! }).waitFor(); }
+        const dialogs: string[] = []; p.on('dialog', d => { dialogs.push(d.message()); void d.accept(); });
         const stage: Stage = {
-          p, press: id => p.locator('#' + id).click(),
+          p, dialogs, press: id => p.locator('#' + id).click(),
           song: async title => {
             if (!await p.locator('#view').isVisible()) await click('Мои песни');
             await p.locator('.item', { hasText: title }).getByRole('button', { name: 'Петь' }).click(); await p.locator('.chip').first().waitFor();
@@ -192,6 +265,13 @@ try {
           reach: async k => { await p.waitForFunction(k => (document.querySelector('#phrase') as HTMLSelectElement).value === String(k), k, { timeout: 8000 }); await p.waitForTimeout(150); },
           record: async () => { await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); },
           sing: (...notes) => p.evaluate(x => (window as any).__sing(x), notes),
+          answer: async yes => { await p.evaluate(yes => (window as any).__answer(yes), yes); if (yes) await p.locator('#start.recording').waitFor(); },
+          asked: () => p.evaluate(() => (window as any).__asked),
+          recorded: () => p.evaluate(() => ({
+            button: document.getElementById('start')!.textContent!, on: !!((window as any).__stream as MediaStream | undefined)?.getTracks().some(t => t.readyState === 'live'),
+            long: parseFloat(document.getElementById('elapsed')!.textContent!.replace(',', '.')),
+          })),
+          message: async () => (await p.locator('#songMsg').textContent())!,
         };
         await c.run(stage);
         console.log(`${engine.name()}: ${name}`);

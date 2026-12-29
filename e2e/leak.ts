@@ -88,7 +88,7 @@ const CASES: Case[] = [
   // The first phrase of the song has ten notes, the second is on by the end; two of them are the same.
   { name: 'song, silent', sound: 'choir', leak: { gain: 0.1, delay: 0.12 }, async run({ p, number }) {
     await p.locator('#play').click(); await p.waitForTimeout(1200);
-    await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); await p.locator('#playSong').click();
+    await p.locator('#playSong').click(); await p.locator('#start.recording').waitFor(); // from the first note on
     await p.waitForTimeout(9000);
     assert.equal(await p.locator('#phrase').inputValue(), '1'); assert.equal(await p.locator('.chip.done').count(), 0, 'the leak has sung a syllable'); assert.equal(await number('#rTotal'), 0, 'the leak is drawn as a voice');
   } },

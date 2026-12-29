@@ -12,9 +12,9 @@ import { enter, startApp } from './start.ts';
 const engines = [chromium, webkit].filter(b => !process.argv.some(a => a === 'chromium' || a === 'webkit') || process.argv.includes(b.name()));
 const tmp = mkdtempSync(join(tmpdir(), 'htn-sound-')), mic = wav(join(tmp, 'mic.wav'));
 
-type Phone = { iphone?: boolean; refuse?: boolean; slow?: boolean };
+type Phone = { iphone?: boolean; refuse?: boolean; slow?: boolean; /** the sound stops for a moment while the microphone is turned on */ pause?: boolean };
 /** Writes down, in order, what the page asks of the browser; `iphone` adds navigator.audioSession. */
-function spy({ iphone, refuse, slow }: Phone) {
+function spy({ iphone, refuse, slow, pause }: Phone) {
   const calls: string[] = [], w = window as any; w.calls = calls; w.ears = [];
   const connect = AudioNode.prototype.connect as any;
   AudioNode.prototype.connect = function (this: AudioNode, to: any, ...rest: any[]) {
@@ -34,6 +34,7 @@ function spy({ iphone, refuse, slow }: Phone) {
   media.getUserMedia = async (c: any) => {
     calls.push('microphone');
     if (refuse) throw new Error('refused');
+    if (pause) { await new Promise(d => setTimeout(d, 500)); await w.__tap.context.suspend(); calls.push('pause'); await new Promise(d => setTimeout(d, 200)); }
     return get(c);
   };
   const stop = MediaStreamTrack.prototype.stop;
@@ -134,8 +135,8 @@ async function run(engine: typeof chromium) {
           assert.deepEqual((await listen(p, 1500)).heard, [], `${sound}: still sounds after ${what}`);
         }
         await p.locator('#modeSong').tap(); await p.locator('#playPhrase').tap(); await waitSound(p);
-        await p.locator('#start').tap(); await p.locator('#start.recording').waitFor();
-        assert.ok((await listen(p, 1500)).heard.length > 0, 'starting to sing must not stop the sample of the phrase');
+        await p.locator('#start.recording').waitFor(); await p.locator('#start').tap();
+        assert.deepEqual((await listen(p, 1500)).heard.slice(1), [], `${sound}: still sounds after "Стоп"`);
         step(`${sound}: only the last sample is heard whatever was pressed before${sound === 'tone' ? ', no clicks' : ''}; another phrase, mode or sound stops it`);
       })),
       part({ slow: true }, async p => {
@@ -163,12 +164,23 @@ async function run(engine: typeof chromium) {
       }),
       part({ iphone: true, refuse: true }, async p => {
         p.on('dialog', d => d.accept());
-        await p.locator('#playPhrase').tap(); await p.waitForFunction(() => (window as any).calls.includes('sound')); const before = await calls(p);
-        assert.equal(before.find(c => c !== 'sound'), 'playback'); assert.ok(before.includes('sound'));
+        await calls(p); await p.locator('#playPhrase').tap(); await p.waitForFunction(() => (window as any).calls.includes('sound')); await p.waitForTimeout(300);
+        const before = await calls(p); assert.equal(before[0], 'play-and-record', 'before the first note');
+        assert.deepEqual(before.filter(c => c !== 'sound'), ['play-and-record', 'microphone', 'playback']); assert.ok(await loud(p) > 0.01, 'the sample goes on');
         await p.locator('#start').tap(); await p.waitForFunction(() => (window as any).calls.includes('playback'));
         assert.deepEqual(await calls(p), ['play-and-record', 'microphone', 'playback']);
         step('iPhone: a refused microphone gives "playback" back');
       }),
+      ...['#playPhrase', '#playSong'].map(id => part({ iphone: true, pause: true }, async p => {
+        await calls(p); await p.locator(id).tap(); await waitSound(p); await p.locator('#start.recording').waitFor(); await waitSound(p);
+        assert.ok((await listen(p, 1500)).heard.length > 1, 'the sample goes on');
+        const list = await calls(p);
+        assert.ok(list.indexOf('play-and-record') < list.indexOf('sound') && list.includes('pause'), String(list));
+        assert.deepEqual(list.filter(c => c !== 'sound'), ['play-and-record', 'microphone', 'pause'], 'the session changes once, before the sample');
+        assert.equal(await p.locator('#playSong').textContent(), id === '#playSong' ? '■ Песня' : '▶ Песня');
+        await p.locator('#start').tap(); assert.deepEqual((await calls(p)).filter(c => c !== 'sound'), ['microphone off', 'playback']);
+        step(`iPhone: ${id} changes the session before the sample, and a pause of the sound does not end it`);
+      })),
     ]);
   } finally { await browser.close(); server.kill(); }
 }

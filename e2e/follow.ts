@@ -1,5 +1,5 @@
-// The phrase sample leads: it starts from the first syllable wherever the singer was, and while recording
-// the note to sing follows the one that sounds.
+// The phrase sample leads: it starts from the first syllable wherever the singer was, turns the recording on,
+// and the note to sing follows the one that sounds.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,15 +23,13 @@ try {
       await p.locator('#chips .chip').nth(4).click();
       assert.equal(await now(p), 4);
       await p.locator('#play').click(); await p.locator('#playPhrase').click();
-      assert.equal(await now(p), 0, 'not recording: back to the first note');
-      await p.waitForTimeout(1500);
-      assert.equal(await now(p), 0, 'not recording: the place stays');
-      await p.locator('#chips .chip').nth(4).click();
-      await p.locator('#start').click();
+      assert.equal(await now(p), 0, 'back to the first note');
       await p.waitForFunction(() => document.querySelector('#start')!.textContent === 'Стоп');
+      await p.waitForTimeout(1500);
+      assert.ok(await now(p) >= 2, 'the note to sing goes on');
       await p.locator('#chips .chip').nth(4).click();
       await p.locator('#playPhrase').click();
-      assert.equal(await now(p), 0, 'recording: from the first note');
+      assert.equal(await now(p), 0, 'already recording: from the first note');
       const seen: number[] = [], t0 = Date.now();
       while (Date.now() - t0 < 9000 && seen.at(-1) !== 9) { const k = await now(p); if (k !== seen.at(-1)) seen.push(k); await p.waitForTimeout(40); }
       assert.deepEqual(seen, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 'the note to sing follows the sample');
