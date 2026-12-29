@@ -54,6 +54,19 @@ const CASES: Record<string, (s: Stage) => Promise<void>> = {
     between(next - over, 1.7, 2.2, 'the pause between the phrases'); between(four - next, 0.49, 0.65, 'after the phrase has appeared'); between(five - four, 0.49, 0.65, 'its second');
     await p.waitForTimeout(700); assert.equal(await state(), '1 done done now'); assert.ok(await number('#rBest') > 3.4, 'one stretch over both phrases');
   },
+  async 'the shortest time'({ p, pick, record, sing, at, state }) {
+    await p.locator('#need').evaluate((e: HTMLInputElement) => { e.value = '0.1'; e.dispatchEvent(new Event('input')); });
+    await pick(0); await record();
+    await sing([60, 0.04], [0, 0.3], [60, 0.05], [0, 0.3], [60, 0.04], [0, 0]); await p.waitForTimeout(1100); assert.equal(await state(), '0 now - - -', 'a blip is not a note');
+    await sing([60, 0]); const one = await at('0 done now - -'), three = await at('0 done done done now'); between(three - one, 0.18, 0.3, 'one breath over two more syllables');
+    await p.waitForTimeout(500); assert.equal(await state(), '0 done done done now', 'another note is not passed');
+  },
+  async 'the longest time'({ p, pick, record, sing, at, state }) {
+    await p.locator('#need').evaluate((e: HTMLInputElement) => { e.value = '3'; e.dispatchEvent(new Event('input')); });
+    await pick(0); await record();
+    await sing([60, 2.8], [0, 0.3], [60, 0]); await p.waitForTimeout(5000); assert.equal(await state(), '0 now - - -', 'less than three seconds');
+    const one = await at('0 done now - -'), two = await at('0 done done now -'); between(two - one, 2.98, 3.2, 'the second');
+  },
   async 'only full time counts'({ p, pick, record, sing, state }) {
     await pick(0); await record();
     await sing([60, 0.33], [0, 0.25], [60, 0.33], [0, 0.25], [60, 0.33], [0, 0.25], [60, 0.33], [0, 0]); await p.waitForTimeout(2600);
@@ -97,7 +110,7 @@ try {
         await p.context().addInitScript(() => { try { for (const [k, v] of Object.entries({ 'sustain-need': '0.5', 'sustain-tol': '20', 'sustain-exact': '1' })) localStorage.setItem(k, v); } catch { /* about:blank */ } });
         await p.goto(origin);
         const press = (text: string) => p.getByRole('button', { name: text, exact: true }).first().click();
-        await press('Мои песни'); await press('Вписать ноты руками'); await p.locator('textarea').fill(SONG); await press('Сохранить');
+        await press('Настройки'); await press('Мои песни'); await press('Вписать ноты руками'); await p.locator('textarea').fill(SONG); await press('Сохранить');
         await p.locator('.item', { hasText: 'Проба' }).getByRole('button', { name: 'Петь' }).click(); await p.locator('.chip').first().waitFor();
         const state = () => p.evaluate(() => [document.querySelector<HTMLSelectElement>('#phrase')!.value, ...[...document.querySelectorAll('.chip')].map(e => e.className.slice(5) || '-')].join(' '));
         await run({

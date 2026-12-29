@@ -107,7 +107,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await anna.reload(); await anna.getByText('Доступ отключён').waitFor(); await shot(anna, '10-withdrawn');
 
     // A changed key still shows the link; switched off, it is gone.
-    await click(me, '← Назад'); await click(me, 'Мои песни'); await click(me, 'Мой ключ'); const old = me.url(); await click(me, 'Сменить ключ'); await click(me, 'Точно сменить?'); await me.waitForFunction(o => location.href !== o, old);
+    await click(me, '← Назад'); await click(me, 'Настройки'); await click(me, 'Мои песни'); await click(me, 'Мой ключ'); const old = me.url(); await click(me, 'Сменить ключ'); await click(me, 'Точно сменить?'); await me.waitForFunction(o => location.href !== o, old);
     await click(me, '← Назад'); await click(me, '← Петь'); await click(me, 'Настройки'); await click(me, 'Приглашения'); await linkField.waitFor(); assert.equal(await linkField.inputValue(), link2);
     await click(me, 'Выключить'); await click(me, 'Точно выключить?'); await me.getByRole('button', { name: 'Создать ссылку' }).waitFor();
     await late.goto('about:blank'); await late.goto(link2); await late.getByLabel('Как тебя зовут').fill('Поздно'); await click(late, 'Войти'); await late.getByText('больше не действует').waitFor();

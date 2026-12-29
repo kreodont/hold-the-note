@@ -92,6 +92,15 @@ const CASES: Case[] = [
     await p.waitForTimeout(9000);
     assert.equal(await p.locator('#phrase').inputValue(), '1'); assert.equal(await p.locator('.chip.done').count(), 0, 'the leak has sung a syllable'); assert.equal(await number('#rTotal'), 0, 'the leak is drawn as a voice');
   } },
+  // The fastest pace: a tenth of a second heard by mistake would be a syllable sung.
+  ...([['tone', { gain: 0.1, delay: 0.12 }], ['piano', { gain: 0.2, delay: 0.02, thin: true }], ['choir', { gain: 0.1, delay: 0.2 }]] as const).map(([sound, leak]): Case => ({ name: `fastest, silent, ${sound}`, sound, leak, set: { 'sustain-need': '0.1' }, async run({ p, number }) {
+    await p.locator('#play').click(); await p.waitForTimeout(600);
+    for (const id of ['#playPhrase', '#playSong']) {
+      await p.locator(id).click(); await p.locator('#start.recording').waitFor(); let done = 0;
+      for (const until = Date.now() + 8000; Date.now() < until; await p.waitForTimeout(50)) done = Math.max(done, await p.locator('.chip.done').count());
+      assert.equal(done, 0, `${id}: the leak has sung a syllable`); assert.equal(await number('#rTotal'), 0, `${id}: the leak is drawn as a voice`);
+    }
+  } })),
   { name: 'song, singing along', sound: 'tone', leak: { gain: 0.1, delay: 0.12 }, set: { 'sustain-need': '1' }, async run({ p, sing, chips }) {
     const { sections } = parseSong(ELOCHKA).song!, notes = sections[0]!.phrases[0]!.notes.map(n => n.midi);
     await p.locator('#play').click(); await p.waitForTimeout(1200);

@@ -192,8 +192,8 @@ function playPhrase() {
 }
 function playSong() {
   if (sample === 'song') return hush();
-  const beat = sampleDuration(); // also the time to breathe between the phrases
-  const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), len: beat * p.beats[k]!, rest: k === p.notes.length - 1 ? beat : 0 })));
+  const beat = sampleDuration(), breath = Math.max(0.5, beat);
+  const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), len: beat * p.beats[k]!, rest: k === p.notes.length - 1 ? breath : 0 })));
   all.at(-1)!.rest = 0;
   loadPhrase(0);
   playSample('song', all, i => {
@@ -240,6 +240,7 @@ async function listMics() {
   mics.forEach((d, n) => sel.add(new Option(d.label || `Микрофон ${n + 1} (название появится после первого запуска)`, d.deviceId)));
   sel.value = [...sel.options].some(o => o.value === saved) ? saved : '';
 }
+const showNeed = () => { $('needVal').textContent = fmt(need()); };
 function updateZone() {
   $('tolVal').textContent = tol();
   const w = tol() / 200 * 100;
@@ -433,7 +434,8 @@ export function startTrainer(list: Choice[]) {
   $('note').value = localStorage.getItem('sustain-note') || 57;
   $('tol').value = localStorage.getItem('sustain-tol') || 20;
   for (let k = 2; k >= -12; k--) $('shift').add(new Option(k === 0 ? 'как в оригинале' : k === -12 ? 'на октаву ниже' : `${k > 0 ? '+' : '−'}${Math.abs(k)} полутон.`, String(k)));
-  $('need').value = localStorage.getItem('sustain-need') || '0.5';
+  const held = parseFloat(localStorage.getItem('sustain-need') ?? '');
+  $('need').value = Number.isNaN(held) ? 0.5 : held; // the slider itself brings it to its own range and step
   $('exactOct').checked = localStorage.getItem('sustain-exact') === '1';
   mode = localStorage.getItem('sustain-mode') || 'note';
 
@@ -442,7 +444,7 @@ export function startTrainer(list: Choice[]) {
   $('phrase').onchange = () => { stopSong(); loadPhrase(+$('phrase').value); };
   $('song').onchange = () => { selectSong($('song').value); loadPhrase(phraseIdx); };
   $('shift').onchange = () => { localStorage.setItem(songKey('sustain-shift'), String(shift())); stopSong(); renderPhrase(); };
-  $('need').onchange = () => localStorage.setItem('sustain-need', $('need').value);
+  $('need').oninput = () => { localStorage.setItem('sustain-need', $('need').value); showNeed(); };
   $('exactOct').onchange = () => localStorage.setItem('sustain-exact', $('exactOct').checked ? '1' : '0');
   $('prevPhrase').onclick = () => { stopSong(); loadPhrase(phraseIdx - 1); };
   $('nextPhrase').onclick = () => { stopSong(); loadPhrase(phraseIdx + 1); };
@@ -464,7 +466,7 @@ export function startTrainer(list: Choice[]) {
   for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => quiet.alive(performance.now()), true);
   navigator.mediaDevices?.addEventListener?.('devicechange', listMics);
   void listMics();
-  updateZone();
+  updateZone(); showNeed();
   setSongs(list);
   setMode(mode);
   fold(localStorage.getItem('sustain-folded') === '1');

@@ -33,7 +33,7 @@ function wrong(): string[] {
   scrollTo(0, 50); if (scrollY) out.push('the page scrolls'); scrollTo(0, 0);
   const name = (e: Element) => e.id || e.className || e.tagName, chips = document.getElementById('chips')!, box = chips.getBoundingClientRect();
   const shown = [...root.querySelectorAll<HTMLElement>('button, select, canvas, #needle, .scale, .big, .cap, .sub, .plot-title, #lyric')].filter(e => e.offsetParent && !e.closest('#settings'));
-  for (const id of ['modeNote', 'modeSong', 'openLibrary', 'openSettings', 'songTitle', 'sung', 'cents', 'hold', 'needle', 'graph', 'overview', 'rTotal', 'rIn', 'rBest', 'rDev', 'play', 'start'])
+  for (const id of ['modeNote', 'modeSong', 'openSettings', 'songTitle', 'sung', 'cents', 'hold', 'needle', 'graph', 'overview', 'rTotal', 'rIn', 'rBest', 'rDev', 'play', 'start'])
     if (!shown.some(e => e.id === id)) out.push(`${id} is not shown`);
   if (shown.some(e => e.id === 'playSong') !== !!document.getElementById('modeSong')!.classList.contains('on')) out.push('the song button belongs to the song only');
   for (const e of shown) {
@@ -94,7 +94,7 @@ async function run(engine: typeof chromium) {
     const me = await device();
     await me.goto(invite); await me.getByText('Сохрани свою личную ссылку').waitFor();
     const personal = await me.locator('input.link').inputValue();
-    await me.getByRole('button', { name: 'Петь →' }).click(); await me.locator('#openLibrary').click();
+    await me.getByRole('button', { name: 'Петь →' }).click(); await me.locator('#openSettings').click(); await me.locator('#openLibrary').click();
     await me.getByRole('button', { name: 'Вписать ноты руками' }).click();
     await me.locator('textarea').fill(LONG); await me.getByRole('button', { name: 'Сохранить', exact: true }).click();
     await me.locator('.name', { hasText: 'Очень длинное' }).waitFor();
@@ -150,6 +150,17 @@ async function run(engine: typeof chromium) {
       const sheet = (await me.locator('#settings').boundingBox())!;
       if (sheet.x < 0 || sheet.y < 0 || sheet.x + sheet.width > width || sheet.y + sheet.height > height) failures.push(`${tag}: settings are outside the screen`);
       if (await place() !== before) failures.push(`${tag}: settings moved the screen`);
+      failures.push(...(await me.evaluate(() => {
+        const sheet = document.getElementById('settings')!, r = sheet.getBoundingClientRect(), out: string[] = [];
+        if (sheet.scrollHeight > sheet.clientHeight || sheet.scrollWidth > sheet.clientWidth) out.push(`cut off: ${sheet.scrollWidth}x${sheet.scrollHeight} in ${sheet.clientWidth}x${sheet.clientHeight}`);
+        for (const id of ['mic', 'sound', 'shift', 'need', 'exactOct', 'tol', 'openLibrary', 'openPeople', 'closeSettings']) {
+          const e = document.getElementById(id)!, b = (e.closest('label') ?? e).getBoundingClientRect();
+          if (!b.width || b.left < r.left || b.right > r.right || b.top < r.top || b.bottom > r.bottom) out.push(`${id} is outside`);
+          if (b.height < 40 || e.matches('[type=range], button, select') && e.getBoundingClientRect().height < 40) out.push(`${id} is too low for a finger`);
+        }
+        const steps = document.getElementById('need')!.getBoundingClientRect().width / 30; if (steps < 9) out.push(`a step of "Держать" is ${steps}px`);
+        return out;
+      })).map(w => `${tag}: settings: ${w}`));
       await me.locator('#play').click(); await me.locator('#sound').selectOption('tone');
       await me.keyboard.press('Escape'); await me.locator('#sound').waitFor({ state: 'hidden' });
       await me.locator('#openSettings').click(); await me.locator('#closeSettings').click(); await me.locator('#sound').waitFor({ state: 'hidden' });

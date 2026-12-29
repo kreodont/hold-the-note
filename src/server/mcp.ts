@@ -191,6 +191,6 @@ export class Mcp {
       this.#library.putGroupSong(grant.userId, g.id, id, await seal(key, context.groupSong(g.id, id), shared));
       return { shared_with: info.name, title };
     }
-    throw new ToolError(names.length ? `There is no such group. This person's groups: ${names.join(', ')}.` : 'This person is not in any group yet. Groups are created on the page, under "Мои песни".');
+    throw new ToolError(names.length ? `There is no such group. This person's groups: ${names.join(', ')}.` : 'This person is not in any group yet. Groups are created on the page: "Настройки", then "Мои песни".');
   }
 }

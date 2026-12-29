@@ -73,13 +73,13 @@ function finished() { const tell = over; over = undefined; tell?.(); }
 /** All that has been played lately, as the page sent it to the speakers; silence until the first sample. */
 export function played(to: Float32Array<ArrayBuffer>) { if (sent) sent.getFloatTimeDomainData(to); }
 /** Whether a sample is heard, queued or held. */
-export const sounding = () => voices.length > 0 || press !== null;
+export const sounding = () => voices.length > 0 || press !== null || over !== undefined; // a piano fades before the end of a very long note
 /** How many notes of a phrase or a song have not begun to sound yet. */
 export const coming = () => queue;
 /** Only the nearest notes are handed to the browser: a song has hundreds of them. */
 const NEAR = 10, LOOK = 500; // s; ms
 /** `rest`: silence after the note, s. `onNote` is told when each note begins to sound, `onEnd` once all is over or something else has silenced them. */
-export async function playNotes(notes: { midi: number; len: number; rest?: number }[], onNote: (k: number) => void, onEnd?: () => void) {
+export async function playNotes(notes: { midi: number; len: number; rest?: number }[], onNote: (k: number) => void, onEnd: () => void) {
   const mine = hush(), starts: number[] = [];
   queue = notes.length; over = onEnd;
   try {
@@ -90,7 +90,7 @@ export async function playNotes(notes: { midi: number; len: number; rest?: numbe
       if (mine !== turn) return;
       for (let n; (n = notes[starts.length]) && at < c.currentTime + NEAR;) {
         at = Math.max(at, c.currentTime); // the page was stuck: go on from here, do not catch up
-        startVoice(c, n.midi, at).end(at + n.len);
+        startVoice(c, n.midi, at, n.len).end(at + n.len);
         starts.push(at); at += n.len + (n.rest ?? 0) + 0.05; // a short gap for repeated notes
       }
       while (told < starts.length && starts[told]! <= c.currentTime) { queue = notes.length - 1 - told; onNote(told++); }
@@ -101,17 +101,18 @@ export async function playNotes(notes: { midi: number; len: number; rest?: numbe
   } catch { if (mine === turn) hush(); /* sound is not available now */ }
 }
 
-/** Starts a note; end(t) makes it fade out so that it is silent at t (or as soon as the fade allows). */
-function startVoice(c: AudioContext, midi: number, at: number): Voice {
+/** Starts a note; end(t) makes it fade out so that it is silent at t (or as soon as the fade allows).
+    A note of `len` too short for its rise and fall has both of them shortened, or it would not be heard at all. */
+function startVoice(c: AudioContext, midi: number, at: number, len: number): Voice {
   const bank = SOUNDS[chosen], sampled = bank?.buffer, gain = c.createGain(), soft = c.createGain(), out = c.createGain();
-  const { gain: level, attack, release } = sampled ? bank : TONE;
+  const { gain: level, ...slow } = sampled ? bank : TONE, part = Math.min(1, len / (slow.attack + slow.release)), attack = slow.attack * part, release = slow.release * part;
   let src: AudioBufferSourceNode | OscillatorNode, endAt = Infinity;
   if (bank && sampled) {
-    const k = Math.max(0, Math.min(bank.at.length - 1, Math.round((midi - 36) / 3))), from = bank.at[k]!, len = bank.len[k]!;
+    const k = Math.max(0, Math.min(bank.at.length - 1, Math.round((midi - 36) / 3))), from = bank.at[k]!, whole = bank.len[k]!;
     const s = src = c.createBufferSource();
     s.buffer = sampled;
     s.playbackRate.value = Math.pow(2, (midi - 36 - 3 * k) / 12);
-    if (bank.loop) { s.loop = true; s.loopStart = from; s.loopEnd = from + len; s.start(at, from); } else s.start(at, from, len);
+    if (bank.loop) { s.loop = true; s.loopStart = from; s.loopEnd = from + whole; s.start(at, from); } else s.start(at, from, whole);
   } else {
     void loadSound();
     const s = src = c.createOscillator();
@@ -161,7 +162,7 @@ export function holdButton(el: HTMLElement, note: () => { midi: number; len: num
       const c = await audio(); // the very first touch may wait here: phones allow sound only once the finger is lifted
       if (mine !== turn) return;
       p.at = c.currentTime;
-      p.voice = startVoice(c, midi, p.at);
+      p.voice = startVoice(c, midi, p.at, len);
       if (p.lifted) p.voice.end(p.at + len);
     } catch { /* sound is not available now */ }
   };

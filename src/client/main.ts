@@ -122,8 +122,7 @@ async function enterWithKey(secret: string, sure = false) {
 
 store.onChange(() => { if (started) setSongs(choices()); redrawLibrary(); });
 onRefused(() => { void render('sing'); });
-$('openLibrary').addEventListener('click', () => go('library'));
-$('openPeople').addEventListener('click', () => { ($('settings') as HTMLDialogElement).close(); go('people'); });
+for (const [id, to] of [['openLibrary', 'library'], ['openPeople', 'people']] as const) $(id).addEventListener('click', () => { ($('settings') as HTMLDialogElement).close(); go(to); });
 addEventListener('popstate', e => { void render((e.state as { to?: string } | null)?.to ?? 'sing'); });
 // A link pasted into the address bar makes a history entry without our state; going back does not.
 addEventListener('hashchange', () => { if (!history.state) useHash(location.hash.slice(1)); });

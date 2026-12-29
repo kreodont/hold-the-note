@@ -40,6 +40,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await p.screenshot({ path: join(shots, `${tag}-${name}.png`), fullPage: full });
   };
   const click = (p: Page, name: string) => p.getByRole('button', { name, exact: true }).first().click();
+  const library = async (p: Page) => { await click(p, 'Настройки'); await click(p, 'Мои песни'); };
   const step = (s: string) => console.log(`${tag}: ${s}`);
   try {
     // 1. The owner opens the first invitation.
@@ -51,7 +52,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     const personal = await me.locator('input.link').inputValue();
     assert.match(personal, /#k=/); assert.equal(me.url(), personal, 'a bookmark made here is the personal link');
     await shot(me, '01-entered');
-    await click(me, 'Петь →'); await click(me, 'Мои песни');
+    await click(me, 'Петь →'); await library(me);
     await me.getByText('Здесь будут твои песни').waitFor();
     assert.ok(!me.url().includes('#'), 'no key in the address elsewhere');
     await shot(me, '02-library-empty');
@@ -126,7 +127,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await mine('Без связи').getByRole('button', { name: 'Изменить' }).click();
     await field.fill((await field.inputValue()).replace('Без связи', 'Ответ потерян')); await click(me, 'Сохранить');
     await mine('Ответ потерян').waitFor();
-    await me.reload(); await click(me, 'Мои песни');
+    await me.reload(); await library(me);
     await mine('Ответ потерян').waitFor();
     await me.getByText('ещё не отправлена').waitFor({ state: 'detached', timeout: 15_000 });
     await me.unroute('**/api/songs/*');
@@ -155,7 +156,7 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await me.getByLabel('Для кого приглашение').fill('Участник 2'); await click(me, 'Создать приглашение');
     const invite2 = await me.locator('input.link').inputValue();
     await shot(me, '11-people');
-    await click(me, '← Назад'); await click(me, 'Мои песни');
+    await click(me, '← Назад'); await library(me);
     await mine('Проба (альт)').getByRole('button', { name: 'Поделиться' }).click(); await click(me, 'Ссылкой');
     await mine('Проба (альт)').locator('input.link').waitFor();
     const shared = await mine('Проба (альт)').locator('input.link').inputValue();
@@ -172,11 +173,11 @@ async function scenario(engine: typeof chromium, width: number, height: number) 
     await shot(you, '13-accept');
     await click(you, 'Забрать себе и петь');
     await you.getByText('Проба (альт) · Куплет').waitFor();
-    await click(you, 'Мои песни');
+    await library(you);
     assert.equal(await you.locator('.name', { hasText: 'Проба' }).count(), 1);
     await click(you, '← Петь'); await click(you, 'Настройки'); await you.locator('#sound').waitFor();
     assert.equal(await you.getByRole('button', { name: 'Приглашения' }).count(), 0, 'only the owner invites');
-    await click(you, 'Готово'); await click(you, 'Мои песни');
+    await click(you, 'Мои песни'); await you.getByRole('button', { name: '← Петь' }).waitFor();
     step('second person entered and took the song');
 
     // 9. Revoked link, used invitation.
