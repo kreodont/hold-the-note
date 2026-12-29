@@ -206,7 +206,7 @@ CASES['the slider'] = { set: { pace: '60' }, async run({ p }) {
 // A song with its own tempo keeps it to a millisecond, whatever the lengths of its notes.
 for (const [pace, times] of [['100', 1], ['50', 0.5], ['200', 2]] as const) CASES[`its own tempo, ${pace}%`] = { set: { pace }, async run({ p, song, press, clear, notes }) {
   await song('Ритм'); await clear(); await press('playSong'); await p.waitForFunction(() => document.getElementById('playSong')!.textContent === '▶ Песня', undefined, { timeout: 15_000 });
-  const all = await notes(), beat = 0.5 * times, pause = Math.max(0.5, beat), at = [0, 1, 1.5, 3].map(b => b * beat), next = 5 * beat + pause; // Темп: 120
+  const all = await notes(), beat = 0.5 * times, at = [0, 1, 1.5, 3].map(b => b * beat), next = 5 * beat; // Темп: 120, no pause between the phrases
   const want = [...at, ...at.map(t => t + next), 2 * next, 2 * next + beat];
   assert.equal(all.length, want.length); all.forEach((n, i) => { near(n.at - all[0]!.at, want[i]!, 0.003, `note ${i + 1}`); assert.ok(!n.cut); });
 } };

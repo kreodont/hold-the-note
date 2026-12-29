@@ -121,7 +121,7 @@ const CASES: Case[] = [
     await p.locator('#play').click(); await p.waitForTimeout(700); await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); await p.waitForTimeout(500);
     await p.evaluate(() => { const w = window as any, box = document.getElementById('chips')!; w.__most = {}; new MutationObserver(() => { const n = (document.getElementById('phrase') as HTMLSelectElement).value; w.__most[n] = Math.max(w.__most[n] ?? 0, box.querySelectorAll('.done').length); }).observe(box, { subtree: true, childList: true, attributes: true }); });
     let k = 0;
-    await sing(phrases.flatMap(x => x.notes.map(({ midi, beats }, i) => { const all = beats * beat, gap = Math.min(0.06, all / 5); return { midi, len: all - gap, gap: gap + (i === x.notes.length - 1 ? Math.max(0.5, beat) : 0), off: living(k++) }; })), 0.1, late);
+    await sing(phrases.flatMap(x => x.notes.map(({ midi, beats }, i) => { const all = beats * beat, gap = i === x.notes.length - 1 ? 0.2 * all : Math.min(0.06, all / 5); /* a breath out of the last note */ return { midi, len: all - gap, gap, off: living(k++) }; })), 0.1, late);
     await p.waitForFunction(() => document.getElementById('playSong')!.textContent === '▶ Песня', undefined, { timeout: 40_000 }); await p.waitForTimeout(300);
     const got = Object.values(await p.evaluate(() => (window as any).__most as Record<string, number>));
     console.log(`  ${sound}, ${percent}%, ${late}: ${got.join(' ')} of ${want.join(' ')}`);

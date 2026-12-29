@@ -24,7 +24,7 @@ Notes last as long as the song says, by its tempo and their beats; "Длител
 
 A syllable counts once its note has been held in the corridor for 0.8 of the length the sample gives it, but at least 0.1 s. The same note repeated needs no silence between the syllables: one breath passes them one after another, each for its own full time. Pieces broken by a silence are not added up. While "▶ Фраза" or "▶ Песня" leads, the next syllable waits for its note in the sample, and a note begun in time may still be finished after the sample has gone on to the next one: a voice is always a little behind.
 
-"▶ Песня" plays all the phrases one after another, with a pause of one beat but at least half a second between them, and the screen follows; pressed again, it stops. A page out of sight stops any sample.
+"▶ Песня" plays all the phrases one after another, and the screen follows. A song with a tempo goes on in strict time, the breath being a part of the last note; one without it gets a pause of one beat but at least half a second between the phrases. Pressed again, the button stops the song. A page out of sight stops any sample.
 
 While a sample sounds, the page compares the microphone with what it plays (`src/client/leak.ts`): a sample leaking from the headphones is not taken for a voice, while a voice singing the same note over it is, even when it is no louder than the leak. While it is not yet clear which of the two is heard, the time is kept and counts once it turns out to be a voice. After a silence that takes up to 0.2 s, so in a fast song the first syllable of a phrase may be missed. During recording the sample is played softer, so that less of it leaks.
 

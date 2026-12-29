@@ -170,7 +170,7 @@ export function pace({ tempo }: Pick<Song, 'tempo'>, percent: number) {
     beat, note,
     /** How long a note must be held to count: most of what is played, but never so short that a rustle would do. */
     hold: (beats: number) => Math.max(0.1, 0.8 * note(beats).len),
-    /** The pause between two phrases of the whole song. */
-    breath: Math.max(0.5, beat),
+    /** The pause between two phrases of the whole song. A song with a tempo keeps its metre: the time to breathe is in the last note. */
+    breath: tempo ? 0 : Math.max(0.5, beat),
   };
 }

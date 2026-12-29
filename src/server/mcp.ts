@@ -42,7 +42,7 @@ Rules:
   F4 G4 F4 D4
 - The Russian words в, с, к have no vowel and take no note of their own.
 - Notes are sounding pitch in Latin letters: C D E F G A B, optional # or b, octave; C4 is middle C, German H is B. Range ${latin(LIMITS.lowest)}..${latin(LIMITS.highest)}. A tenor part in treble clef with a small 8 sounds an octave lower than written. Write accidentals from the key signature on every note.
-- Always write the lengths the source shows: "C4:2" is two beats, "C4:0.5" half a beat, no number is one beat, a beat being a quarter note in any metre. The trainer plays them and asks the singer to hold each note in proportion. Tied notes are one note. There are no rests: add one inside a phrase to the note before it, skip one between phrases.
+- Always write the lengths the source shows: "C4:2" is two beats, "C4:0.5" half a beat, no number is one beat, a beat being a quarter note in any metre. The trainer plays them and asks the singer to hold each note in proportion. Tied notes are one note. There are no rests: add each one to the note before it, also between phrases, because a song with a tempo goes from phrase to phrase in strict time.
 - Take the tempo from the metronome mark or the recording and convert it to quarter notes: a dotted quarter at 60 is 90, an eighth at 120 is 60. If the source does not tell, leave the line out rather than guess.
 - Without words, write only the line of notes.
 - One voice only, never chords. If the source has several voices and it is unclear which one is needed, ask.`;

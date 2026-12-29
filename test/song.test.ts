@@ -44,7 +44,8 @@ test('the lengths of the notes, what counts and the pause', () => {
   for (const [tempo, percent, beat] of [[120, 100, 0.5], [120, 200, 1], [120, 50, 0.25], [151, 100, 60 / 151]] as const) for (const beats of [0.125, 0.5, 1, 3]) {
     const { len, rest } = pace({ tempo }, percent).note(beats); near(len + rest, beats * beat, `${tempo}, ${percent}, ${beats}`); assert.ok(len >= 3 * rest - 1e-9);
   }
-  near(pace({ tempo: 120 }, 100).hold(3), 0.8 * 1.45); near(pace({ tempo: 120 }, 50).hold(0.25), 0.1, 'never shorter'); near(pace({ tempo: 120 }, 50).breath, 0.5); near(pace({ tempo: 60 }, 300).breath, 3);
+  near(pace({ tempo: 120 }, 100).hold(3), 0.8 * 1.45); near(pace({ tempo: 120 }, 50).hold(0.25), 0.1, 'never shorter'); near(pace({ tempo: 0 }, 50).breath, 0.5);
+  for (const percent of [50, 100, 300]) assert.equal(pace({ tempo: 151 }, percent).breath, 0, 'the metre goes on over the edge of a phrase');
 });
 test('all mistakes come back at once, with line numbers', () => {
   const { song, errors } = parseSong('[Куплет]\nЁ-лоч-ка\nC4 C4\n\nла ла\nH4 C9\n\nсло-ва\n\n[Припев]\nС4:x');
