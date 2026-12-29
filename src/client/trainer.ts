@@ -182,7 +182,9 @@ function showWhole(on: boolean) {
 }
 function playSong() {
   if (whole) return hush();
-  const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), len: sampleDuration() * p.beats[k]! })));
+  const beat = sampleDuration(); // also the time to breathe between the phrases
+  const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), len: beat * p.beats[k]!, rest: k === p.notes.length - 1 ? beat : 0 })));
+  all.at(-1)!.rest = 0;
   led = true;
   loadPhrase(0);
   void playNotes(all, i => {

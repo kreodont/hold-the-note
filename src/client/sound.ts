@@ -75,8 +75,8 @@ export const sounding = () => voices.length > 0 || press !== null;
 export const coming = () => queue;
 /** Only the nearest notes are handed to the browser: a song has hundreds of them. */
 const NEAR = 10, LOOK = 500; // s; ms
-/** `onNote` is told when each note begins to sound, `onEnd` once all is over or something else has silenced them. */
-export async function playNotes(notes: { midi: number; len: number }[], onNote: (k: number) => void, onEnd?: () => void) {
+/** `rest`: silence after the note, s. `onNote` is told when each note begins to sound, `onEnd` once all is over or something else has silenced them. */
+export async function playNotes(notes: { midi: number; len: number; rest?: number }[], onNote: (k: number) => void, onEnd?: () => void) {
   const mine = hush(), starts: number[] = [];
   queue = notes.length; over = onEnd;
   try {
@@ -88,7 +88,7 @@ export async function playNotes(notes: { midi: number; len: number }[], onNote: 
       for (let n; (n = notes[starts.length]) && at < c.currentTime + NEAR;) {
         at = Math.max(at, c.currentTime); // the page was stuck: go on from here, do not catch up
         startVoice(c, n.midi, at).end(at + n.len);
-        starts.push(at); at += n.len + 0.05; // a short gap for repeated notes
+        starts.push(at); at += n.len + (n.rest ?? 0) + 0.05; // a short gap for repeated notes
       }
       while (told < starts.length && starts[told]! <= c.currentTime) { queue = notes.length - 1 - told; onNote(told++); }
       if (told === notes.length && c.currentTime >= at) return finished();

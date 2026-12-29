@@ -54,8 +54,8 @@ function spy() {
 type Note = { pitch: number; at: number; end: number; cut: boolean };
 type Stage = { p: Page; /** a song of the library */ song(title: string): Promise<void>; press(id: string): Promise<void>; state(): Promise<string>; log(): Promise<[string, number][]>; /** forgets what was, then gives what the page has started since, by its own clock */ clear(): Promise<void>; notes(): Promise<Note[]>; button(): Promise<string>; loud(): Promise<number>; reach(phrase: number): Promise<void>; record(): Promise<void>; sing(...notes: [number, number][]): Promise<void> };
 const near = (x: number, want: number, within: number, what: string) => assert.ok(Math.abs(x - want) <= within, `${what}: ${x.toFixed(3)}, not ${want.toFixed(3)}`);
-/** Every note begins 0.05 s after the one before it, wherever a phrase ends. */
-const unbroken = (all: Note[], lens: number[]) => all.slice(1).forEach((n, i) => near(n.at - all[i]!.at, lens[i]! + 0.05, 0.002, `from note ${i + 1} to the next`));
+/** Every note begins 0.05 s after the one before it, and one beat later still where a phrase begins (`edges`: its first notes). */
+const paced = (all: Note[], lens: number[], edges: number[], beat: number) => all.slice(1).forEach((n, i) => near(n.at - all[i]!.at, lens[i]! + (edges.includes(i + 1) ? beat : 0) + 0.05, 0.002, `from note ${i + 1} to the next`));
 const DEFAULT = { need: '0.3', sound: 'tone' };
 type Case = { set?: Partial<typeof DEFAULT>; run(s: Stage): Promise<void> };
 const CASES: Record<string, Case> = {};
@@ -69,7 +69,7 @@ for (const sound of ['tone', 'piano']) CASES[`as the phrases, ${sound}`] = { set
   const all = await notes(), lens = [1, 1, 1, 1, 2, 1, 1, 1].map(b => b * 0.625);
   assert.deepEqual(all.map(n => n.pitch), apart.map(n => n.pitch), 'the same notes in the same key and sound');
   all.forEach((n, i) => { near(length(n), length(apart[i]!), 0.002, `length of note ${i + 1}`); assert.ok(!n.cut, `note ${i + 1} was cut`); });
-  unbroken(all, lens);
+  paced(all, lens, [3, 5], 0.625);
   // Only listening: what has sounded is neither sung nor missed.
   const seen = (await log()).slice(-8);
   assert.deepEqual(seen.map(x => x[0]), ['0 now - -', '0 - now -', '0 - - now', '1 now -', '1 - now', '2 now - -', '2 - now -', '2 - - now']);
@@ -115,11 +115,11 @@ for (let part = 0; part < 3; part++) CASES[`stops ${part + 1}`] = { async run(s)
 const BEAT = 1.25, sung = (notes: [number, number][]): [number, number][] => notes.map(([m, beats]) => [m, BEAT * beats + 0.05]);
 CASES['singing along'] = { set: { need: '1' }, async run({ p, song, press, record, sing, clear, notes, log, state, button }) {
   await song('Проба'); await record(); await clear(); await press('playSong');
-  await sing(...sung([[60, 1], [62, 1], [64, 1], [64, 1], [0, 2], [67, 1], [60, 1], [60, 1]]), [0, 0]); // silent on the long F4
-  await p.waitForFunction(() => /Фраза спета/.test(document.getElementById('songMsg')!.textContent!), undefined, { timeout: 16_000 }).catch(async () => assert.fail('stuck at ' + await state()));
+  await sing(...sung([[60, 1], [62, 1], [64, 1]]), [64, BEAT], ...sung([[64, 1], [0, 2]]), [0, BEAT], ...sung([[67, 1], [60, 1], [60, 1]]), [0, 0]); // through the first pause, silent on the long F4
+  await p.waitForFunction(() => /Фраза спета/.test(document.getElementById('songMsg')!.textContent!), undefined, { timeout: 19_000 }).catch(async () => assert.fail('stuck at ' + await state()));
   assert.match((await p.locator('#songMsg').textContent())!, /3 из 3 .*Это конец/);
   const seen = await log(), all = await notes(), when = (s: string) => seen.find(x => x[0] === s)?.[1] ?? assert.fail(`no "${s}" in ${seen.map(x => x[0]).join(' | ')}`);
-  unbroken(all, [1, 1, 1, 1, 2, 1, 1, 1].map(b => b * BEAT));
+  paced(all, [1, 1, 1, 1, 2, 1, 1, 1].map(b => b * BEAT), [3, 5], BEAT);
   when('0 done done done');
   near(when('1 now -'), all[3]!.at, 0.15, 'the second phrase opens in its moment');
   near(when('1 done now'), all[3]!.at + 1.1, 0.25, 'the same note over the edge of a phrase takes its own full time');
@@ -142,7 +142,7 @@ CASES['three hundred notes'] = { async run({ p, song, press, clear, notes, state
   const first = (await notes()).length; assert.ok(first < 120, `${first} notes at once`);
   await p.waitForFunction(() => document.getElementById('playSong')!.textContent === '▶ Песня', undefined, { timeout: 40_000 });
   const all = await notes(); assert.equal(all.length, 300); assert.ok(all.every(n => !n.cut));
-  unbroken(all, Array(300).fill(0.375 * 0.125));
+  paced(all, Array(300).fill(0.375 * 0.125), Array.from({ length: 19 }, (_, k) => 15 * (k + 1)), 0.375);
   assert.equal(await state(), `19 ${'- '.repeat(14)}now`);
 } };
 CASES['five minutes, in silence'] = { set: { need: '0.5' }, async run({ p, song, press, clear, record, notes, state, button }) {
