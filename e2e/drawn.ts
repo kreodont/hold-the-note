@@ -1,4 +1,4 @@
-// A note drawn out after it has counted is not a mistake: every note of the shared song is sung in tune for 1.5 s.
+// A note drawn out before another one is not a mistake: C4 is sung for its three syllables and a second more, F4 too.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { wav } from './mic.ts';
 import { startApp } from './start.ts';
 
 const args = process.argv.slice(2), engines = [chromium, webkit].filter(b => !args.some(a => a === 'chromium' || a === 'webkit') || args.includes(b.name()));
-const tmp = mkdtempSync(join(tmpdir(), 'htn-drawn-')), mic = wav(join(tmp, 'mic.wav'), 6, 60, [60, 60, 60, 65, 65, 65], 1.5);
+const tmp = mkdtempSync(join(tmpdir(), 'htn-drawn-')), mic = wav(join(tmp, 'mic.wav'), 2, 60, [60, 65], 2.5);
 try {
   await Promise.all(engines.map(async engine => {
     const { server, invite } = await startApp('dist', join(tmp, engine.name() + '.db')), browser = await launch(engine, mic);
@@ -27,9 +27,9 @@ try {
       await p.waitForTimeout(1200);
       const inside = await number('#rIn'), best = await number('#rBest'), off = await number('#rDev');
       console.log(`${engine.name()}: in the corridor ${inside}%, best ${best} s, off by ${off} cents`);
-      assert.ok(inside >= 97 && best >= 1.3 && best < 1.7 && off <= 5);
+      assert.ok(inside >= 97 && best >= 2.3 && best < 2.7 && off <= 5);
       assert.equal(await scale(), 'Си ниже До выше До♯', 'the seventh note');
-      assert.equal(await p.locator('.chip.done').count(), 6, 'one long note does not count for the next one');
+      assert.equal(await p.locator('.chip.done').count(), 6, 'a long note does not count for another one');
       await p.locator('#start').click();
       const pick = (id: string, value: string) => p.locator(id).evaluate((e: HTMLSelectElement, v) => { e.value = v; e.dispatchEvent(new Event('change')); }, value);
       await pick('#shift', '-1'); assert.equal(await scale(), 'Си♭ ниже Си выше До', 'another key');

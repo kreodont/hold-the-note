@@ -20,6 +20,8 @@ PLAYWRIGHT_BROWSERS_PATH=node_modules/.browsers npm run e2e            # both en
 - **Sharing.** A link opens one song and can be revoked; a group is a shelf several people see.
 - **Assistants** use `/mcp` (Streamable HTTP) and sign in with OAuth on the trainer's own page, or with a key made in "Мой агент".
 
+A syllable counts once its note has been held in the corridor for the time set in "Держать". The same note repeated needs no silence between the syllables: one breath passes them one after another, each for its own full time. Pieces broken by a silence are not added up. While "▶ Фраза" leads, the next syllable waits for its note in the sample.
+
 While a sample sounds, the page compares the microphone with what it plays (`src/client/leak.ts`): a sample leaking from the headphones is not taken for a voice, while a voice singing the same note over it is.
 
 The sample can be a tone, a piano or a choir; the recordings are CC BY, see [web/sounds/LICENSE.txt](web/sounds/LICENSE.txt).

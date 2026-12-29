@@ -33,7 +33,7 @@ function leaky({ gain, delay, thin }: Leak) {
   };
 }
 // Nobody sings evenly: every note is a little off in its own way and wanders, but never leaves the corridor, so
-// only the silence between them tells that the note is taken anew. The recorded voice has an rms of 0.24.
+// only the silence between them tells one from the next. The recorded voice has an rms of 0.24.
 const living = (k: number) => (t: number) => [5, -6, 3, -4][k % 4]! + 6 * Math.sin(2 * Math.PI * 5.5 * t) + 5 * Math.sin(2 * Math.PI * (0.9 + 0.2 * k) * t + k);
 const song = (notes: number[], len = 0.9, gap = 0.2): Sung[] => notes.map((midi, k) => ({ midi, len, gap, off: living(k) }));
 
@@ -65,7 +65,7 @@ const CASES: Case[] = [
   { name: 'quiet voice, hardly any leak', sound: 'choir', leak: { gain: 0.005, delay: 0.1 }, run: s => sings(s, 0.08) },
   { name: 'one long note', sound: 'choir', leak: { gain: 0.05, delay: 0.06 }, async run({ p, hold, sing, chips }) {
     await hold(); await p.waitForTimeout(900); await sing(song([60], 4), 0.3); await p.waitForTimeout(3700);
-    assert.equal(await chips(), 'done now - -', 'one long note counts once');
+    assert.equal(await chips(), 'done done done now', 'one breath passes the syllables of its note and stops at another');
   } },
   { name: 'phrase, silent', sound: 'tone', leak: { gain: 0.1, delay: 0.12 }, async run({ p, chips, number }) {
     await p.locator('#play').click(); await p.waitForTimeout(1200); // there is something to leak

@@ -4,7 +4,7 @@ import { nameOf, neighbours } from './names.ts';
 import { Leak } from './leak.ts';
 import { detectPitch } from './pitch.ts';
 import { Quiet } from './quiet.ts';
-import { audio, chooseSound, holdButton, hush, microphone, played, playNotes, sounding } from './sound.ts';
+import { audio, chooseSound, coming, holdButton, hush, microphone, played, playNotes, sounding } from './sound.ts';
 import { $ as byId } from './ui.ts';
 
 const $ = (id: string) => byId<any>(id);
@@ -23,7 +23,7 @@ const need = () => +$('need').value;
 const tol = () => +$('tol').value;
 const shift = () => +$('shift').value;
 const songKey = (key: string) => `${key}-${current.id}`;
-let mode = 'song', phraseIdx = 0, noteIdx = 0, noteStartedAt: number | null = null, needAttack = false;
+let mode = 'song', phraseIdx = 0, noteIdx = 0, noteStartedAt: number | null = null;
 let phraseLog: (number | null)[] = [], advanceTimer: ReturnType<typeof setTimeout> | undefined;
 const songNote = () => PHRASES[phraseIdx]!.notes[noteIdx];
 const target = () => mode === 'song' ? (songNote() ?? PHRASES[phraseIdx]!.notes.at(-1)!) + shift() : +$('note').value;
@@ -110,7 +110,7 @@ function loadPhrase(n: number) {
   phraseIdx = n;
   localStorage.setItem(songKey('sustain-phrase'), String(phraseIdx));
   $('phrase').value = phraseIdx;
-  noteIdx = 0; phraseLog = []; holdStart = null; needAttack = false; noteStartedAt = null; tail = null;
+  noteIdx = 0; phraseLog = []; holdStart = null; noteStartedAt = null; tail = null;
   say('');
   renderPhrase();
 }
@@ -156,11 +156,9 @@ function showCurrent() {
 /** A tap on a syllable: the phrase goes on from it, what was passed over does not count. */
 function jumpTo(k: number) {
   clearTimeout(advanceTimer);
-  const before = target();
   while (phraseLog.length < k) phraseLog.push(null);
   phraseLog.length = noteIdx = k;
   holdStart = null; noteStartedAt = null; tail = null;
-  needAttack = recording && target() === before; // a note already being held does not count for the new one
   say('');
   renderPhrase();
 }
@@ -170,19 +168,24 @@ let led = false; // until the singer picks another place
 function follow(k: number) {
   if (!led || !recording || noteIdx > k) return;
   if (noteIdx < k) { const late = tail; jumpTo(k); tail = late; }
-  if (tail?.midi === target()) tail = null;
-  holdStart = null; needAttack = false; // the sample itself separates repeated notes
+  holdStart = null;
 }
 
-// A sung note counts once it stays in the corridor for the chosen time. A repeated pitch needs a
-// fresh attack, so one long note cannot pass several syllables in a single breath.
+/** A held note goes straight on into the next syllable of the same pitch, whose own time begins now; the sample
+    of the phrase sets the pace while it leads. */
+function carryOn(t: number) {
+  const left = PHRASES[phraseIdx]!.notes.length - noteIdx;
+  if (!left || tail?.midi !== target() || (led && coming() >= left)) return;
+  holdStart = tail.since; countFrom = t; tail = null;
+}
+
+// A sung note counts once it stays in the corridor for the chosen time, every syllable for its own.
 function noteDone(skipped: boolean) {
   const p = PHRASES[phraseIdx]!;
   tail = skipped ? null : { midi: target(), since: holdStart };
   phraseLog[noteIdx] = skipped ? null : (lastTs! - noteStartedAt!) / 1000;
-  const prev = p.notes[noteIdx];
   noteIdx++; holdStart = null; noteStartedAt = lastTs;
-  needAttack = noteIdx < p.notes.length && p.notes[noteIdx] === prev;
+  carryOn((lastTs! - startedAt) / 1000);
   renderPhrase();
   if (noteIdx < p.notes.length) return;
   const hit = phraseLog.filter((x): x is number => x !== null), secs = hit.reduce((a, x) => a + x, 0);
@@ -192,7 +195,7 @@ function noteDone(skipped: boolean) {
 }
 
 let rate = 0, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, sent: Float32Array<ArrayBuffer>, leak: Leak, raf = 0, startedAt = 0;
-let samples: Sample[] = [], lastTs: number | null = null, holdStart: number | null = null, best = 0;
+let samples: Sample[] = [], lastTs: number | null = null, holdStart: number | null = null, countFrom = 0 /* what was held before belongs to the previous syllable */, best = 0;
 
 async function listMics() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -223,10 +226,11 @@ function tick(ts: number) {
   const t = (ts - startedAt) / 1000, dt = lastTs ? (ts - lastTs) / 1000 : 0;
   lastTs = ts;
   quiet.heard(!!f, performance.now());
+  carryOn(t);
   if (f) {
     const m = 69 + 12 * Math.log2(f / 440), next = centsOff(f, target()), r = Math.round(m);
     const drawn = tail ? centsOff(f, tail.midi) : Infinity;
-    if (tail && (Math.abs(drawn) > Math.abs(next) || (tail.midi === target() && Math.abs(drawn) > tol()))) tail = null;
+    if (Math.abs(drawn) > Math.abs(next)) tail = null;
     const cents = tail ? drawn : next;
     samples.push({ t, cents, dt });
     $('sung').textContent = latin(r);
@@ -236,19 +240,19 @@ function tick(ts: number) {
     const mark = $('mark'); mark.style.display = 'block';
     mark.style.left = (50 + Math.max(-100, Math.min(100, cents)) / 2) + '%';
     if (tail) { if (Math.abs(cents) > tol()) tail.since = null; else tail.since ??= t; }
-    else if (Math.abs(cents) > tol()) { holdStart = null; needAttack = false; }
-    else if (holdStart === null && !needAttack) holdStart = t;
+    else if (Math.abs(cents) > tol()) holdStart = null;
+    else holdStart ??= t;
   } else {
     samples.push({ t, cents: null, dt });
     $('sung').textContent = '—'; $('sungName').textContent = ''; $('cents').textContent = '—'; $('cents').style.color = '';
     $('mark').style.display = 'none';
-    holdStart = null; needAttack = false; tail = null;
+    holdStart = null; tail = null;
   }
   showScale();
   const since = tail ? tail.since : holdStart, hold = since === null ? 0 : t - since;
   if (mode === 'song' && noteIdx < PHRASES[phraseIdx]!.notes.length) {
     noteStartedAt = noteStartedAt ?? ts;
-    if (!tail && hold >= need()) noteDone(false);
+    if (holdStart !== null && t - Math.max(holdStart, countFrom) >= need()) noteDone(false);
   }
   best = Math.max(best, hold);
   $('hold').textContent = fmt(hold);
@@ -337,10 +341,10 @@ async function startRecording(here = false) {
     buf = new Float32Array(Leak.length); sent = new Float32Array(Leak.length); leak = new Leak(rate);
     c.createMediaStreamSource(stream).connect(analyser);
   } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
-  samples = []; best = 0; holdStart = null; lastTs = null; startedAt = performance.now();
+  samples = []; best = 0; holdStart = null; countFrom = 0; lastTs = null; startedAt = performance.now();
   say('');
   if (here) {
-    tail = null; needAttack = false; noteStartedAt = null;
+    tail = null; noteStartedAt = null;
     // The phrase is over: the note that sounds is its last one, so that one is sung again.
     if (mode === 'song' && noteIdx >= PHRASES[phraseIdx]!.notes.length) jumpTo(PHRASES[phraseIdx]!.notes.length - 1);
   } else if (mode === 'song') loadPhrase(phraseIdx);

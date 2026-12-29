@@ -57,29 +57,32 @@ export function chooseSound(name: string) { hush(); chosen = name; void loadSoun
 // still waiting for the phone to allow sound (such a start sees that its turn has passed).
 const CUT = 0.04, AHEAD = 0.015; // seconds: short but without a click; the page's clock may lag behind the sound
 type Voice = { end(t?: number): void; cut(): void };
-let voices: Voice[] = [], turn = 0;
+let voices: Voice[] = [], turn = 0, queue = 0;
 export function hush(): number {
   for (const v of voices) v.cut();
-  voices = []; press = null;
+  voices = []; press = null; queue = 0;
   return ++turn;
 }
 /** All that has been played lately, as the page sent it to the speakers; silence until the first sample. */
 export function played(to: Float32Array<ArrayBuffer>) { if (sent) sent.getFloatTimeDomainData(to); }
 /** Whether a sample is heard, queued or held. */
 export const sounding = () => voices.length > 0 || press !== null;
+/** How many notes of a phrase have not begun to sound yet. */
+export const coming = () => queue;
 /** `onNote` is told when each note begins to sound, unless something else has silenced them. */
-export async function playNotes(notes: { midi: number; len: number }[], onNote?: (k: number) => void) {
+export async function playNotes(notes: { midi: number; len: number }[], onNote: (k: number) => void) {
   const mine = hush();
+  queue = notes.length;
   try {
     const c = await audio();
     if (mine !== turn) return;
     let at = c.currentTime + 0.05;
     for (const [k, n] of notes.entries()) {
       startVoice(c, n.midi, at).end(at + n.len);
-      if (onNote) setTimeout(() => { if (mine === turn) onNote(k); }, (at - c.currentTime) * 1000);
+      setTimeout(() => { if (mine === turn) { queue = notes.length - 1 - k; onNote(k); } }, (at - c.currentTime) * 1000);
       at += n.len + 0.05; // a short gap for repeated notes
     }
-  } catch { /* sound is not available now */ }
+  } catch { if (mine === turn) queue = 0; /* sound is not available now */ }
 }
 
 /** Starts a note; end(t) makes it fade out so that it is silent at t (or as soon as the fade allows). */
