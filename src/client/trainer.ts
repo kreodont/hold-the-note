@@ -1,5 +1,5 @@
 // The trainer itself: look and behaviour are those of the original single-page version.
-import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
+import { chipText, formatSong, latin, pace, phraseText, type Song } from '../shared/song.ts';
 import { nameOf, neighbours } from './names.ts';
 import { Leak } from './leak.ts';
 import { detectPitch } from './pitch.ts';
@@ -19,7 +19,8 @@ type Row = { section: string; text: string; notes: number[]; beats: number[]; sy
 type Sample = { t: number; cents: number | null; dt: number; /** not known yet whether it is a voice */ maybe?: number };
 
 let choices: Choice[] = [], PHRASES: Row[] = [], current: Choice;
-const need = () => +$('need').value;
+/** The lengths of the notes as they are chosen now. */
+const timing = () => pace(current.song, +$('pace').value);
 const tol = () => +$('tol').value;
 const shift = () => +$('shift').value;
 const songKey = (key: string) => `${key}-${current.id}`;
@@ -28,8 +29,15 @@ let phraseLog: (number | null | undefined)[] = [] /* null: missed, undefined: on
 const songNote = () => PHRASES[phraseIdx]!.notes[noteIdx];
 const target = () => mode === 'song' ? (songNote() ?? PHRASES[phraseIdx]!.notes.at(-1)!) + shift() : +$('note').value;
 
-/** A counted note still being drawn out: until the voice leaves it for the next one, it is measured by its own pitch. */
-let tail: { midi: number; since: number | null } | null = null;
+/** A note still being drawn out: until the voice leaves it for the next one, it is measured by its own pitch. It has
+    been counted, unless `owed`: a voice is always a little behind the sample, which has gone on to the next note,
+    so the one begun in time may still be held for as long as it needs. */
+let tail: { midi: number; since: number | null; owed?: { note: number; from: number; hold: number } } | null = null;
+function dropTail() {
+  const missed = tail?.owed;
+  tail = null;
+  if (missed) renderPhrase();
+}
 
 /** The library changed. Singing goes on undisturbed unless the current song itself is different. */
 export function setSongs(list: Choice[]) {
@@ -134,7 +142,7 @@ function renderPhrase() {
     }));
   }
   [...$('chips').children].forEach((el: Element, k) => {
-    el.className = 'chip' + (k < noteIdx ? (phraseLog[k] === null ? ' skip' : phraseLog[k] === undefined ? '' : ' done') : k === noteIdx ? ' now' : '');
+    el.className = 'chip' + (k < noteIdx ? (k === tail?.owed?.note ? '' : phraseLog[k] === null ? ' skip' : phraseLog[k] === undefined ? '' : ' done') : k === noteIdx ? ' now' : '');
     if (k === noteIdx) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
   });
   if (fresh) fitPhrase(); else showCurrent();
@@ -171,7 +179,11 @@ function follow(k: number) {
   if (!led) return;
   if (!recording) { if (noteIdx !== k) jumpTo(k); return; }
   if (noteIdx > k) return;
-  if (noteIdx < k) { const late = tail; jumpTo(k); tail = late; }
+  if (noteIdx < k) {
+    const late = tail ?? (holdStart !== null && noteIdx === k - 1 ? { midi: target(), since: holdStart, owed: { note: noteIdx, from: countFrom, hold: toHold() } } : null);
+    jumpTo(k); tail = late;
+    if (late?.owed) renderPhrase();
+  }
   holdStart = null;
 }
 const stopSong = () => { if (sample === 'song') hush(); };
@@ -186,19 +198,19 @@ function playSample(what: 'phrase' | 'song', notes: Parameters<typeof playNotes>
   showSample(what);
 }
 function playPhrase() {
-  const p = PHRASES[phraseIdx]!;
+  const p = PHRASES[phraseIdx]!, { note } = timing();
   loadPhrase(phraseIdx); // the sample begins with the first note, so does the singer
-  playSample('phrase', p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! })), follow);
+  playSample('phrase', p.notes.map((m, k) => ({ midi: m + shift(), ...note(p.beats[k]!) })), follow);
 }
 function playSong() {
   if (sample === 'song') return hush();
-  const beat = sampleDuration(), breath = Math.max(0.5, beat);
-  const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), len: beat * p.beats[k]!, rest: k === p.notes.length - 1 ? breath : 0 })));
-  all.at(-1)!.rest = 0;
+  const { note, breath } = timing();
+  const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), ...note(p.beats[k]!) })));
+  for (const [i, x] of all.entries()) if (all[i + 1] && all[i + 1]!.n !== x.n) x.rest += breath;
   loadPhrase(0);
   playSample('song', all, i => {
     const { n, k } = all[i]!;
-    if (n !== phraseIdx) { const late = tail; loadPhrase(n, true); tail = late; }
+    if (n !== phraseIdx) { const late = tail; loadPhrase(n, true); tail = late && { midi: late.midi, since: late.since }; }
     follow(k);
   });
 }
@@ -208,11 +220,12 @@ function playSong() {
 function carryOn(t: number) {
   const left = PHRASES[phraseIdx]!.notes.length - noteIdx;
   const later = sample === 'song' ? PHRASES.slice(phraseIdx + 1).reduce((a, p) => a + p.notes.length, 0) : 0;
-  if (!left || tail?.midi !== target() || (led && coming() >= left + later)) return;
+  if (!left || tail?.midi !== target() || tail.owed || (led && coming() >= left + later)) return;
   holdStart = tail.since; countFrom = t; tail = null;
 }
 
-// A sung note counts once it stays in the corridor for the chosen time, every syllable for its own.
+const toHold = () => timing().hold(PHRASES[phraseIdx]!.beats[noteIdx]!);
+// A sung note counts once it stays in the corridor for most of its length, every syllable for its own.
 function noteDone(skipped: boolean) {
   const p = PHRASES[phraseIdx]!;
   tail = skipped ? null : { midi: target(), since: holdStart };
@@ -240,14 +253,12 @@ async function listMics() {
   mics.forEach((d, n) => sel.add(new Option(d.label || `Микрофон ${n + 1} (название появится после первого запуска)`, d.deviceId)));
   sel.value = [...sel.options].some(o => o.value === saved) ? saved : '';
 }
-const showNeed = () => { $('needVal').textContent = fmt(need()); };
+const showPace = () => { $('paceVal').textContent = $('pace').value + '%'; };
 function updateZone() {
   $('tolVal').textContent = tol();
   const w = tol() / 200 * 100;
   Object.assign($('zone').style, { left: (50 - w) + '%', width: (2 * w) + '%' });
 }
-
-const sampleDuration = () => need() * 1.25;
 
 function centsOff(freq: number, midi: number) {
   // By default compare with the target in the nearest octave; "Точная октава" turns that off.
@@ -266,7 +277,7 @@ function tick(ts: number) {
   if (f) {
     const m = 69 + 12 * Math.log2(f / 440), next = centsOff(f, target()), r = Math.round(m);
     const drawn = tail ? centsOff(f, tail.midi) : Infinity;
-    if (Math.abs(drawn) > Math.abs(next)) tail = null;
+    if (Math.abs(drawn) > Math.abs(next)) dropTail();
     const cents = tail ? drawn : next;
     if (sure) {
       voiced = true;
@@ -286,13 +297,18 @@ function tick(ts: number) {
   } else {
     samples.push({ t, cents: null, dt });
     showNothing(); voiced = false;
-    holdStart = null; tail = null;
+    holdStart = null; dropTail();
   }
   showScale();
   const since = tail ? tail.since : holdStart, hold = since === null || !voiced ? 0 : t - since;
   if (mode === 'song' && noteIdx < PHRASES[phraseIdx]!.notes.length) {
     noteStartedAt = noteStartedAt ?? ts;
-    if (sure && holdStart !== null && t - Math.max(holdStart, countFrom) >= need()) noteDone(false);
+    const owed = tail?.owed;
+    if (sure && owed && tail!.since !== null && t - Math.max(tail!.since, owed.from) >= owed.hold) {
+      phraseLog[owed.note] = owed.hold; delete tail!.owed;
+      carryOn(t); renderPhrase();
+    }
+    if (sure && holdStart !== null && t - Math.max(holdStart, countFrom) >= toHold()) noteDone(false);
   }
   if (sure) best = Math.max(best, hold);
   $('hold').textContent = fmt(hold);
@@ -425,7 +441,7 @@ export function stopRecording() {
   microphone(false);
   setRecording(false);
   $('mark').style.display = 'none'; $('hold').textContent = '0,0';
-  tail = null; showScale();
+  dropTail(); showScale();
 }
 
 export function startTrainer(list: Choice[]) {
@@ -434,8 +450,9 @@ export function startTrainer(list: Choice[]) {
   $('note').value = localStorage.getItem('sustain-note') || 57;
   $('tol').value = localStorage.getItem('sustain-tol') || 20;
   for (let k = 2; k >= -12; k--) $('shift').add(new Option(k === 0 ? 'как в оригинале' : k === -12 ? 'на октаву ниже' : `${k > 0 ? '+' : '−'}${Math.abs(k)} полутон.`, String(k)));
-  const held = parseFloat(localStorage.getItem('sustain-need') ?? '');
-  $('need').value = Number.isNaN(held) ? 0.5 : held; // the slider itself brings it to its own range and step
+  // Before the songs had their tempo, the seconds to hold a note were chosen, 0.5 of them by default.
+  const percent = parseFloat(localStorage.getItem('sustain-pace') ?? ''), seconds = parseFloat(localStorage.getItem('sustain-need') ?? '');
+  $('pace').value = [percent, seconds * 200, 100].find(x => !Number.isNaN(x)); // the slider itself brings it to its own range and step
   $('exactOct').checked = localStorage.getItem('sustain-exact') === '1';
   mode = localStorage.getItem('sustain-mode') || 'note';
 
@@ -444,7 +461,7 @@ export function startTrainer(list: Choice[]) {
   $('phrase').onchange = () => { stopSong(); loadPhrase(+$('phrase').value); };
   $('song').onchange = () => { selectSong($('song').value); loadPhrase(phraseIdx); };
   $('shift').onchange = () => { localStorage.setItem(songKey('sustain-shift'), String(shift())); stopSong(); renderPhrase(); };
-  $('need').oninput = () => { localStorage.setItem('sustain-need', $('need').value); showNeed(); };
+  $('pace').oninput = () => { localStorage.setItem('sustain-pace', $('pace').value); showPace(); };
   $('exactOct').onchange = () => localStorage.setItem('sustain-exact', $('exactOct').checked ? '1' : '0');
   $('prevPhrase').onclick = () => { stopSong(); loadPhrase(phraseIdx - 1); };
   $('nextPhrase').onclick = () => { stopSong(); loadPhrase(phraseIdx + 1); };
@@ -459,14 +476,14 @@ export function startTrainer(list: Choice[]) {
   sounds.onchange = () => { localStorage.setItem('sustain-sound', sounds.value); chooseSound(sounds.value); };
   chooseSound(sounds.value);
   // Holding the note means singing along with it.
-  holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? sampleDuration() : 2 }), () => void startRecording('note'));
+  holdButton($('play'), () => ({ midi: target(), len: mode === 'song' ? timing().beat : 2 }), () => void startRecording('note'));
   $('playPhrase').onclick = playPhrase;
   $('playSong').onclick = playSong;
   $('start').onclick = () => recording ? stopRecording() : startRecording('button');
   for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => quiet.alive(performance.now()), true);
   navigator.mediaDevices?.addEventListener?.('devicechange', listMics);
   void listMics();
-  updateZone(); showNeed();
+  updateZone(); showPace();
   setSongs(list);
   setMode(mode);
   fold(localStorage.getItem('sustain-folded') === '1');

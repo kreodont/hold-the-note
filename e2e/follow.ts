@@ -34,7 +34,7 @@ try {
       while (Date.now() - t0 < 9000 && seen.at(-1) !== 9) { const k = await now(p); if (k !== seen.at(-1)) seen.push(k); await p.waitForTimeout(40); }
       assert.deepEqual(seen, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 'the note to sing follows the sample');
       const took = (Date.now() - t0) / 1000;
-      assert.ok(took > 5.4 && took < 7.2, `nine notes in ${took} s`); // 9 × (0.625 + 0.05)
+      assert.ok(took > 3.3 && took < 4.6, `nine notes in ${took} s`); // 9 × 60 / 151
       await p.locator('#playPhrase').click(); await p.waitForTimeout(900); await p.locator('#chips .chip').nth(2).click(); await p.locator('#play').click();
       await p.waitForTimeout(1500);
       assert.equal(await now(p), 2, 'another sample ends the lead');

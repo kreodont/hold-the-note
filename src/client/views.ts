@@ -132,8 +132,8 @@ export function songField(mine: store.MySong | undefined, go: Go): HTMLElement {
   const mistakes = h('ul', { class: 'mistakes', role: 'alert' });
   return h('div', {}, h('div', { class: 'top' }, h('h1', {}, mine ? 'Изменить песню' : 'Новая песня')),
     h('div', { class: 'panel' }, h('details', { class: 'settings' }, h('summary', {}, 'Как писать'),
-      h('pre', {}, 'Название: Гамма (альт)\n\n[Куплет]\nБу-дем петь вмес-те\nC4 D4 E4 F4 G4'),
-      h('p', { class: 'muted' }, 'Строка слов по слогам, под ней столько же нот. C4 это до первой октавы, дальше D E F G A B, диез #, бемоль b. Слог тянется на лишнюю ноту: поставь после него ~. Между фразами пустая строка.')),
+      h('pre', {}, 'Название: Гамма (альт)\nТемп: 104\n\n[Куплет]\nБу-дем петь вмес-те\nC4 D4 E4 F4 G4:2'),
+      h('p', { class: 'muted' }, 'Строка слов по слогам, под ней столько же нот. C4 это до первой октавы, дальше D E F G A B, диез #, бемоль b. Слог тянется на лишнюю ноту: поставь после него ~. Нота вдвое длиннее: G4:2, вдвое короче: G4:0.5. Темп это число четвертей в минуту, без него 96. Между фразами пустая строка.')),
       field, mistakes),
     h('div', { class: 'actionbar' }, button('Отмена', () => history.back()), button('Сохранить', async () => {
       const { song, errors } = parseSong(field.value);

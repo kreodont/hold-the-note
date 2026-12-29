@@ -30,7 +30,9 @@ test('without a library the server gives neither the common song nor any list', 
     }
   }
   assert.equal((await s.call('PUT', '/api/choir', undefined, {})).status, 401);
-  assert.equal((await s.call('GET', '/api/common', (await s.join('Участник')).auth)).json.songs[0].text, ELOCHKA);
+  assert.equal((await s.call('GET', '/api/common', (await s.join('Участник')).auth)).json.songs[0].full, ELOCHKA);
+  // A page opened before the songs had a tempo refuses a line it does not know; the rest is the same.
+  assert.equal((await s.call('GET', '/api/common', (await s.join('Участник')).auth)).json.songs[0].text, ELOCHKA.replace('Темп: 151\n', ''));
 });
 test('nothing is for search engines', async () => {
   for (const path of ['/', '/health', '/api/me']) assert.match((await s.call('GET', path)).headers.get('x-robots-tag')!, /noindex/);

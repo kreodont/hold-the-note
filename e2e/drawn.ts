@@ -24,7 +24,7 @@ try {
       assert.equal(await scale(), 'Си ниже До выше До♯', 'the counted note is still drawn out: the scale is about it, not about the next F');
       await p.waitForFunction(() => document.getElementById('scaleNote')!.textContent === 'Фа', undefined, { timeout: 5000 });
       await p.waitForFunction(() => document.querySelectorAll('.chip.done').length === 6, undefined, { timeout: 20_000 });
-      await p.waitForTimeout(1200);
+      await p.waitForTimeout(2300);
       const inside = await number('#rIn'), best = await number('#rBest'), off = await number('#rDev');
       console.log(`${engine.name()}: in the corridor ${inside}%, best ${best} s, off by ${off} cents`);
       assert.ok(inside >= 97 && best >= 2.3 && best < 2.7 && off <= 5);

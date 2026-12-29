@@ -67,9 +67,10 @@ async function rebuild(rows = read<Row[]>('htn-songs', [])) {
 /** Songs for the whole choir. They come only to those who have entered, and stay on the device for the next opening. */
 export type Common = { id: string; song: Song };
 export let common: Common[] = [];
-const readCommon = (list: { id: string; text: string }[]) => list.flatMap(({ id, text }) => { const { song } = parseSong(text); return song ? [{ id, song }] : []; });
+type CommonText = { id: string; text: string; /** the same with everything `text` lacks */ full?: string };
+const readCommon = (list: CommonText[]) => list.flatMap(({ id, text, full }) => { const { song } = parseSong(full ?? text); return song ? [{ id, song }] : []; });
 export async function loadCommon() {
-  const { songs: list } = await api<{ songs: { id: string; text: string }[] }>('GET', '/api/common');
+  const { songs: list } = await api<{ songs: CommonText[] }>('GET', '/api/common');
   common = readCommon(list);
   cache('htn-common', list);
 }

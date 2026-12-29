@@ -142,7 +142,7 @@ export function createApp({ db, origin, assets, assistantHosts = ASSISTANT_HOSTS
       db.run('INSERT OR REPLACE INTO choir VALUES (1, ?, ?, ?, 0)', field.token(b.token_hash), field.blob(b.sealed, 8192), Date.now());
     })],
     ['DELETE', /^\/api\/choir$/, '/api/choir', ownerOnly(() => { db.run('DELETE FROM choir'); })],
-    ['GET', /^\/api\/common$/, '/api/common', signedIn(() => ({ songs: [{ id: 'elochka', text: ELOCHKA }] }))],
+    ['GET', /^\/api\/common$/, '/api/common', signedIn(() => ({ songs: [{ id: 'elochka', text: ELOCHKA.replace(/^Темп:.*\n/m, ''), full: ELOCHKA }] }))], // a page opened before songs had a tempo cannot read that line
     ['GET', /^\/api\/me$/, '/api/me', signedIn(u => ({ label: u.label, owner: !!u.is_owner }))],
     ['POST', /^\/api\/rotate$/, '/api/rotate', signedIn(async (u, c) => {
       // New key: everything sealed with the old one is replaced in a single step, or nothing is.

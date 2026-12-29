@@ -3,21 +3,22 @@
 //   Название: Ёлочка (альт)
 //   Голос: альт
 //   Тональность: F major
+//   Темп: 151
 //
 //   [Куплет]
 //   Ё-лоч-ка ёл-ка
-//   C4 C4 C4 F4 F4
+//   C4 C4 C4 F4 F4:3
 
 export type Note = { midi: number; beats: number; syllable: string };
 export type Phrase = { notes: Note[] };
 export type Section = { name: string; phrases: Phrase[] };
-export type Song = { title: string; voice: string; key: string; shift: number; sections: Section[] };
+export type Song = { title: string; voice: string; key: string; shift: number; /** quarter notes a minute; 0: not written */ tempo: number; sections: Section[] };
 export type Parsed = { song: Song; errors: [] } | { song: null; errors: string[] };
 
 export const LIMITS = {
   text: 60_000, title: 120, name: 60, syllable: 24, phrases: 200, notesInPhrase: 64,
   lowest: 31, highest: 84, // G1..C6: what the page can both play and hear
-  shiftMin: -12, shiftMax: 2,
+  shiftMin: -12, shiftMax: 2, tempoMin: 20, tempoMax: 300,
 } as const;
 
 const LATIN = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -66,7 +67,7 @@ const plural = (n: number, one: string, few: string, many: string) => `${n} ${n 
 export function parseSong(text: unknown): Parsed {
   if (typeof text !== 'string') return { song: null, errors: ['Песня должна быть текстом.'] };
   if (text.length > LIMITS.text) return { song: null, errors: ['Песня слишком длинная.'] };
-  const errors: string[] = [], song: Song = { title: '', voice: '', key: '', shift: 0, sections: [] };
+  const errors: string[] = [], song: Song = { title: '', voice: '', key: '', shift: 0, tempo: 0, sections: [] };
   const lines = text.normalize('NFC').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u00a0]/g, ' ').split('\n');
   let words: { line: number; list: string[] } | null = null, phrases = 0, music = false;
   const fail = (n: number, message: string) => { errors.push(`Строка ${n + 1}: ${message}`); };
@@ -76,13 +77,17 @@ export function parseSong(text: unknown): Parsed {
   lines.forEach((raw, n) => {
     const line = raw.trim();
     if (!line) return;
-    const head = !music && /^(название|title|голос|voice|тональность|key|сдвиг|shift)\s*:\s*(.*)$/i.exec(line);
+    const head = !music && /^(название|title|голос|voice|тональность|key|сдвиг|shift|темп|tempo)\s*:\s*(.*)$/i.exec(line);
     if (head) {
       const name = head[1]!.toLowerCase(), value = head[2]!;
       if (name === 'название' || name === 'title') song.title = field(n, value, LIMITS.title);
       else if (name === 'голос' || name === 'voice') song.voice = field(n, value, LIMITS.name);
       else if (name === 'тональность' || name === 'key') song.key = field(n, value, LIMITS.name);
-      else {
+      else if (name === 'темп' || name === 'tempo') {
+        const tempo = /^\d+$/.test(value) ? Number(value) : NaN;
+        if (tempo >= LIMITS.tempoMin && tempo <= LIMITS.tempoMax) song.tempo = tempo;
+        else fail(n, `темп это целое число четвертей в минуту от ${LIMITS.tempoMin} до ${LIMITS.tempoMax}, например «Темп: 104».`);
+      } else {
         const shift = /^[+−-]?\d+$/.test(value) ? Number(value.replace('−', '-')) : NaN;
         if (shift >= LIMITS.shiftMin && shift <= LIMITS.shiftMax) song.shift = shift;
         else fail(n, `сдвиг это целое число полутонов от ${LIMITS.shiftMin} до ${LIMITS.shiftMax}.`);
@@ -136,7 +141,7 @@ export function parseSong(text: unknown): Parsed {
 
 /** The tidy form of a song; parseSong(formatSong(song)) gives the same song. */
 export function formatSong(song: Song): string {
-  const head = [`Название: ${song.title}`, song.voice && `Голос: ${song.voice}`, song.key && `Тональность: ${song.key}`, song.shift && `Сдвиг: ${song.shift}`].filter(Boolean).join('\n');
+  const head = [`Название: ${song.title}`, song.voice && `Голос: ${song.voice}`, song.key && `Тональность: ${song.key}`, song.shift && `Сдвиг: ${song.shift}`, song.tempo && `Темп: ${song.tempo}`].filter(Boolean).join('\n');
   const phrase = (p: Phrase) => {
     const notes = p.notes.map(n => latin(n.midi) + (n.beats === 1 ? '' : `:${n.beats}`)).join(' ');
     return p.notes[0]!.syllable ? `${joinWords(p.notes.map(n => n.syllable))}\n${notes}` : notes;
@@ -151,3 +156,21 @@ export const songStats = (song: Song) => {
   const phrases = song.sections.flatMap(s => s.phrases);
   return { phrases: phrases.length, notes: phrases.reduce((a, p) => a + p.notes.length, 0) };
 };
+
+const GAP = 0.05; // s of silence, so that a repeated note is heard as another one
+/** How long the notes last at `percent` of the length written in the song, s. The gap is taken from the note, so that
+    the song keeps its tempo; a song without one goes as it always has: 96, and the gaps come on top. */
+export function pace({ tempo }: Pick<Song, 'tempo'>, percent: number) {
+  const beat = 60 / (tempo || 96) * percent / 100;
+  const note = (beats: number) => {
+    const all = beats * beat, rest = tempo ? Math.min(GAP, all / 4) : GAP;
+    return { len: tempo ? all - rest : all, rest };
+  };
+  return {
+    beat, note,
+    /** How long a note must be held to count: most of what is played, but never so short that a rustle would do. */
+    hold: (beats: number) => Math.max(0.1, 0.8 * note(beats).len),
+    /** The pause between two phrases of the whole song. */
+    breath: Math.max(0.5, beat),
+  };
+}

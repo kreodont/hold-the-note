@@ -153,12 +153,12 @@ async function run(engine: typeof chromium) {
       failures.push(...(await me.evaluate(() => {
         const sheet = document.getElementById('settings')!, r = sheet.getBoundingClientRect(), out: string[] = [];
         if (sheet.scrollHeight > sheet.clientHeight || sheet.scrollWidth > sheet.clientWidth) out.push(`cut off: ${sheet.scrollWidth}x${sheet.scrollHeight} in ${sheet.clientWidth}x${sheet.clientHeight}`);
-        for (const id of ['mic', 'sound', 'shift', 'need', 'exactOct', 'tol', 'openLibrary', 'openPeople', 'closeSettings']) {
+        for (const id of ['mic', 'sound', 'shift', 'pace', 'exactOct', 'tol', 'openLibrary', 'openPeople', 'closeSettings']) {
           const e = document.getElementById(id)!, b = (e.closest('label') ?? e).getBoundingClientRect();
           if (!b.width || b.left < r.left || b.right > r.right || b.top < r.top || b.bottom > r.bottom) out.push(`${id} is outside`);
           if (b.height < 40 || e.matches('[type=range], button, select') && e.getBoundingClientRect().height < 40) out.push(`${id} is too low for a finger`);
         }
-        const steps = document.getElementById('need')!.getBoundingClientRect().width / 30; if (steps < 9) out.push(`a step of "Держать" is ${steps}px`);
+        const steps = document.getElementById('pace')!.getBoundingClientRect().width / 26; if (steps < 9) out.push(`a step of the length is ${steps}px`);
         return out;
       })).map(w => `${tag}: settings: ${w}`));
       await me.locator('#play').click(); await me.locator('#sound').selectOption('tone');

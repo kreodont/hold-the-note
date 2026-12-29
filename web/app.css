@@ -101,7 +101,7 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
 #settings { position:absolute; z-index:10; inset:auto var(--edge) calc(var(--edge) + 56px); width:auto; max-width:none; max-height:calc(100% - 2 * var(--edge) - 56px); margin:0; padding:14px 16px 16px; overflow-y:auto; background:var(--panel); color:var(--ink); border:1px solid #33404a; border-radius:14px; box-shadow:0 8px 40px #000; }
 #settings h2 { margin:0; font-size:18px; }
 #settings .controls { margin-top:12px; }
-/* Thirty steps: on a line of its own a finger has about 10px for each. */
+/* Twenty-six steps: on a line of its own a finger has about 10px for each. */
 #settings .fine { flex:1 0 100%; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
 #settings .fine input { flex:1 0 100%; margin:0; }
 #settings .row { flex:1 0 100%; margin:0; }

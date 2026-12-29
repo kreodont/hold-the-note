@@ -14,8 +14,9 @@ import { enter, startApp } from './start.ts';
 const args = process.argv.slice(2), engines = [chromium, webkit].filter(b => !args.some(a => a === 'chromium' || a === 'webkit') || args.includes(b.name()));
 const after = (flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1]! : '';
 const tmp = mkdtempSync(join(tmpdir(), 'htn-song-'));
-const SLOW = 'Название: Тягучая\n\n[Песня]\nраз два\nC6:16 C4\n\nраз два\nC4 C4\n\nраз два\nC4 C4\n';
-const HALVES = 'Название: Половинки\n\n[Песня]\n' + Array(3).fill('C4:0.5 D4:0.5 E4:0.5 F4:0.5').join('\n\n') + '\n';
+const SLOW = 'Название: Тягучая\nТемп: 40\n\n[Песня]\nраз два\nC6:16 C4\n\nраз два\nC4 C4\n\nраз два\nC4 C4\n';
+const QUARTERS = 'Название: Дробная\n\n[Песня]\n' + Array(3).fill('C4:0.25 D4:0.25 E4:0.25 F4:0.25').join('\n\n') + '\n';
+const RHYTHM = 'Название: Ритм\nТемп: 120\n\n[Песня]\nC4 D4:0.5 E4:1.5 F4:2\n\nC4 D4:0.5 E4:1.5 F4:2\n\nC4 D4\n';
 const SHORT = 'Название: Проба\n\n[Куплет]\nраз два три\nC4 D4 E4\n\nраз два\nE4 F4:2\n\n[Припев]\nраз два три\nG4 C4 C4\n';
 /** Three hundred notes in half a minute, and as many in more than five minutes. */
 const many = (title: string, beats: string) => `Название: ${title}\n\n[Песня]\n${Array(20).fill(Array.from({ length: 15 }, (_, k) => 'CDEFG'[k % 5] + '4' + beats).join(' ')).join('\n\n')}\n`;
@@ -63,10 +64,10 @@ type Stage = { p: Page; /** a song of the library */ song(title: string): Promis
 const near = (x: number, want: number, within: number, what: string) => assert.ok(Math.abs(x - want) <= within, `${what}: ${x.toFixed(3)}, not ${want.toFixed(3)}`);
 /** Every note begins 0.05 s after the one before it, and one beat but at least half a second later still where a phrase begins (`edges`: its first notes). */
 const paced = (all: Note[], lens: number[], edges: number[], beat: number) => all.slice(1).forEach((n, i) => near(n.at - all[i]!.at, lens[i]! + (edges.includes(i + 1) ? Math.max(0.5, beat) : 0) + 0.05, 0.002, `from note ${i + 1} to the next`));
-const DEFAULT = { need: '0.3', sound: 'tone' };
+const DEFAULT = { pace: '60', sound: 'tone' };
 type Case = { set?: Partial<typeof DEFAULT>; mic?: Mic; run(s: Stage): Promise<void> };
 const CASES: Record<string, Case> = {};
-for (const [sound, mic, was] of [['tone', 'given', 'skip'], ['piano', 'refused', '-']] as const) CASES[`as the phrases, ${sound}, microphone ${mic}`] = { set: { need: '0.5', sound }, mic, async run({ p, song, press, clear, notes, log, button, state }) {
+for (const [sound, mic, was] of [['tone', 'given', 'skip'], ['piano', 'refused', '-']] as const) CASES[`as the phrases, ${sound}, microphone ${mic}`] = { set: { pace: '100', sound }, mic, async run({ p, song, press, clear, notes, log, button, state }) {
   await song('Проба'); await p.locator('#shift').evaluate((e: HTMLSelectElement) => { e.value = '-2'; e.dispatchEvent(new Event('change')); });
   const apart: Note[] = [], length = (n: Note) => n.end - n.at;
   for (const k of ['0', '1', '2']) { await p.locator('#phrase').selectOption(k); await clear(); await press('playPhrase'); await p.waitForTimeout(300); apart.push(...await notes()); }
@@ -120,7 +121,7 @@ for (let part = 0; part < 3; part++) CASES[`stops ${part + 1}`] = { async run(s)
 } };
 // C4 D4 E4 | E4 F4:2 | G4 C4 C4, a beat of 1.25 s. The voice is late for nothing and passes the same note in one breath.
 const BEAT = 1.25, sung = (notes: [number, number][]): [number, number][] => notes.map(([m, beats]) => [m, BEAT * beats + 0.05]);
-CASES['singing along'] = { set: { need: '1' }, async run({ p, song, press, record, sing, clear, notes, log, state, button }) {
+CASES['singing along'] = { set: { pace: '200' }, async run({ p, song, press, record, sing, clear, notes, log, state, button }) {
   await song('Проба'); await record(); await clear(); await press('playSong');
   await sing(...sung([[60, 1], [62, 1], [64, 1]]), [64, BEAT], ...sung([[64, 1], [0, 2]]), [0, BEAT], ...sung([[67, 1], [60, 1], [60, 1]]), [0, 0]); // through the first pause, silent on the long F4
   await p.waitForFunction(() => /Фраза спета/.test(document.getElementById('songMsg')!.textContent!), undefined, { timeout: 19_000 }).catch(async () => assert.fail('stuck at ' + await state()));
@@ -137,7 +138,7 @@ CASES['singing along'] = { set: { need: '1' }, async run({ p, song, press, recor
   assert.equal(await p.locator('#start').textContent(), 'Стоп', 'the recording goes on');
   await press('playSong'); await p.waitForTimeout(500); await press('start'); assert.equal(await button(), '▶ Песня', '"Стоп" stops the song too');
 } };
-CASES['joining in the middle'] = { set: { need: '1' }, mic: 'late', async run({ p, song, press, answer, sing, clear, notes, reach, state, button, log }) {
+CASES['joining in the middle'] = { set: { pace: '200' }, mic: 'late', async run({ p, song, press, answer, sing, clear, notes, reach, state, button, log }) {
   await song('Проба'); await clear(); await press('playSong'); await reach(1); await answer(true);
   assert.equal(await state(), '1 now -', 'the place is kept'); assert.equal(await button(), '■ Песня');
   await sing([64, 0.2], [65, 0]); await p.locator('.chip.done').waitFor({ timeout: 5000 }); await reach(2);
@@ -152,7 +153,7 @@ CASES['three hundred notes'] = { async run({ p, song, press, clear, notes, state
   paced(all, Array(300).fill(0.375 * 0.125), Array.from({ length: 19 }, (_, k) => 15 * (k + 1)), 0.375);
   assert.equal(await state(), `19 ${'skip '.repeat(14)}now`);
 } };
-CASES['five minutes, in silence'] = { set: { need: '0.5' }, async run({ p, song, press, clear, notes, state, button }) {
+CASES['five minutes, in silence'] = { set: { pace: '100' }, async run({ p, song, press, clear, notes, state, button }) {
   await song('Длинная'); await clear(); await press('playSong');
   await p.waitForTimeout(1000); assert.ok((await notes()).length <= 18, 'only the nearest notes');
   await p.waitForTimeout(33_500);
@@ -162,16 +163,16 @@ CASES['five minutes, in silence'] = { set: { need: '0.5' }, async run({ p, song,
   assert.ok((await notes()).length < k + 20); await press('playSong'); assert.equal(await p.locator('#start').textContent(), 'Стоп');
 } };
 
-// The ends of "Держать". A note shorter than the rise and the fall of its sound must still be heard; a piano fades long before the end of a slow one.
-for (const sound of ['tone', 'piano', 'choir']) CASES[`shortest notes, ${sound}`] = { set: { need: '0.1', sound }, async run({ p, song, press, clear, notes }) {
-  await song('Проба'); await p.locator('#phrase').selectOption('0'); await clear(); await press('playPhrase'); await p.waitForTimeout(900);
-  const all = await notes(); assert.equal(all.length, 3); paced(all, [0.125, 0.125, 0.125], [], 0.125);
-  all.forEach(n => assert.ok(n.end - n.at > 0.12 && n.end - n.at < 0.2, `a note of ${n.end - n.at} s`));
+// The ends of the slider. A note shorter than the rise and the fall of its sound must still be heard; a piano fades long before the end of a slow one.
+for (const sound of ['tone', 'piano', 'choir']) CASES[`shortest notes, ${sound}`] = { set: { pace: '50', sound }, async run({ p, song, press, clear, notes }) {
+  await song('Проба'); await p.locator('#phrase').selectOption('0'); await clear(); await press('playPhrase'); await p.waitForTimeout(1300);
+  const all = await notes(); assert.equal(all.length, 3); paced(all, [0.3125, 0.3125, 0.3125], [], 0.3125);
+  all.forEach(n => assert.ok(n.end - n.at > 0.31 && n.end - n.at < 0.4, `a note of ${n.end - n.at} s`));
   if (sound === 'tone') { // the song at the same pace still leaves half a second to breathe
     await clear(); await press('playSong'); await p.waitForFunction(() => document.getElementById('playSong')!.textContent === '▶ Песня', undefined, { timeout: 6000 });
-    const whole = await notes(); assert.equal(whole.length, 8); near(whole[3]!.at - whole[2]!.at, 0.125 + 0.05 + 0.5, 0.002, 'the pause between the phrases'); paced(whole, [1, 1, 1, 1, 2, 1, 1, 1].map(b => b * 0.125), [3, 5], 0.125);
+    const whole = await notes(); assert.equal(whole.length, 8); near(whole[3]!.at - whole[2]!.at, 0.3125 + 0.05 + 0.5, 0.002, 'the pause between the phrases'); paced(whole, [1, 1, 1, 1, 2, 1, 1, 1].map(b => b * 0.3125), [3, 5], 0.3125);
   }
-  // How loud a note of 0.125 s is, and one of half a beat; the recording makes them softer.
+  // How loud a note of 0.3 s is, and one of a quarter of a beat, 0.08 s; the recording makes them softer.
   await press('start');
   const peak = (text: string, id: string) => p.evaluate(async id => {
     const a = (window as any).__tap as AnalyserNode, b = new Float32Array(2048); let most = 0; document.getElementById(id)!.click();
@@ -179,32 +180,38 @@ for (const sound of ['tone', 'piano', 'choir']) CASES[`shortest notes, ${sound}`
     return most;
   }, id).then(x => assert.ok(x > 0.02, `${text}: ${x}`));
   await peak('the phrase', 'playPhrase'); await press('start'); await p.waitForTimeout(300); await peak('a short press', 'play');
-  await song('Половинки'); await peak('half a beat', 'playPhrase'); await p.waitForTimeout(300); await peak('the song', 'playSong');
+  await song('Дробная'); await peak('a quarter of a beat', 'playPhrase'); await p.waitForTimeout(300); await peak('the song', 'playSong');
 } };
-CASES['longest note, piano, not forgotten'] = { set: { need: '3', sound: 'piano' }, async run({ p, song, press, clear, notes, recorded, button, state }) {
-  await song('Тягучая'); await clear(); await press('playSong'); await p.waitForTimeout(3000); // C6 for a minute, its recording is over in 4 s
-  const [first] = await notes(); near(first!.end - first!.at, 60, 0.1, 'the first note');
+CASES['longest note, piano, not forgotten'] = { set: { pace: '300', sound: 'piano' }, async run({ p, song, press, clear, notes, recorded, button, state }) {
+  await song('Тягучая'); await clear(); await press('playSong'); await p.waitForTimeout(3000); // C6 for more than a minute, its recording is over in 4 s
+  const [first] = await notes(); near(first!.end - first!.at, 72, 0.15, 'the first note');
   await p.waitForTimeout(34_000); assert.equal((await recorded()).button, 'Стоп', 'the song still plays'); assert.equal(await button(), '■ Песня'); assert.equal(await state(), '0 now -');
 } };
-CASES['the slider'] = { set: { need: '0.3' }, async run({ p }) {
-  const at = () => p.evaluate(() => [(document.getElementById('need') as HTMLInputElement).value, document.getElementById('needVal')!.textContent]), stored = () => p.evaluate(() => localStorage.getItem('sustain-need'));
-  await p.locator('.item', { hasText: 'Проба' }).getByRole('button', { name: 'Петь' }).click(); await p.locator('#openSettings').click(); assert.deepEqual(await at(), ['0.3', '0,3'], 'what was chosen before stays');
-  const need = p.locator('#need'); await need.focus();
-  for (let k = 4; k <= 30; k++) { await p.keyboard.press('ArrowRight'); assert.deepEqual(await at(), [String(k / 10), (k / 10).toFixed(1).replace('.', ',')]); assert.equal(await stored(), String(k / 10)); }
-  await p.keyboard.press('ArrowRight'); assert.equal((await at())[0], '3'); await p.keyboard.press('Home'); assert.equal((await at())[0], '0.1');
-  // The finger on a phone: every tenth has its own place.
-  await p.setViewportSize({ width: 360, height: 640 }); const box = (await need.boundingBox())!, got = new Set<string>();
+CASES['the slider'] = { set: { pace: '60' }, async run({ p }) {
+  const at = () => p.evaluate(() => [(document.getElementById('pace') as HTMLInputElement).value, document.getElementById('paceVal')!.textContent]), stored = () => p.evaluate(() => localStorage.getItem('sustain-pace'));
+  await p.locator('.item', { hasText: 'Проба' }).getByRole('button', { name: 'Петь' }).click(); await p.locator('#openSettings').click(); assert.deepEqual(await at(), ['60', '60%'], 'what was chosen before stays');
+  const slider = p.locator('#pace'); await slider.focus();
+  for (let k = 70; k <= 300; k += 10) { await p.keyboard.press('ArrowRight'); assert.deepEqual(await at(), [String(k), k + '%']); assert.equal(await stored(), String(k)); }
+  await p.keyboard.press('ArrowRight'); assert.equal((await at())[0], '300'); await p.keyboard.press('Home'); assert.equal((await at())[0], '50');
+  // The finger on a phone: every step has its own place.
+  await p.setViewportSize({ width: 360, height: 640 }); const box = (await slider.boundingBox())!, got = new Set<string>();
   for (let x = 0; x <= box.width; x += 3) { await p.mouse.click(box.x + Math.min(x, box.width - 1), box.y + box.height / 2); got.add((await at())[0]!); }
-  assert.equal(got.size, 30);
-  // Whatever had been stored: into the range and to a tenth; nothing or nonsense is the default.
-  for (const [old, now] of [['0.3', '0.3'], ['0.5', '0.5'], ['1', '1'], ['2', '2'], ['0.37', '0.4'], ['0', '0.1'], ['-1', '0.1'], ['7', '3'], ['', '0.5'], ['abc', '0.5'], [null, '0.5']] as const) {
+  assert.equal(got.size, 26);
+  // [percent, seconds to hold], as they had been stored: half a second was the usual pace. Into the range and to a step; nothing or nonsense is the default.
+  for (const [old, now] of [[[null, '0.5'], 100], [[null, '0.3'], 60], [[null, '1'], 200], [[null, '2'], 300], [[null, '0.1'], 50], [[null, '0.4'], 80], [[null, 'abc'], 100], [[null, null], 100], [['150', '1'], 150], [['77', null], 80], [['900', null], 300], [['0', null], 50], [['', '1'], 200]] as const) {
     await p.evaluate(v => { sessionStorage.setItem('old', JSON.stringify(v)); }, old); await p.reload(); await p.locator('.chip').first().waitFor();
-    assert.deepEqual(await at(), [now, Number(now).toFixed(1).replace('.', ',')], `stored: ${old}`);
+    assert.deepEqual(await at(), [String(now), now + '%'], `stored: ${old}`);
   }
 } };
-
+// A song with its own tempo keeps it to a millisecond, whatever the lengths of its notes.
+for (const [pace, times] of [['100', 1], ['50', 0.5], ['200', 2]] as const) CASES[`its own tempo, ${pace}%`] = { set: { pace }, async run({ p, song, press, clear, notes }) {
+  await song('Ритм'); await clear(); await press('playSong'); await p.waitForFunction(() => document.getElementById('playSong')!.textContent === '▶ Песня', undefined, { timeout: 15_000 });
+  const all = await notes(), beat = 0.5 * times, pause = Math.max(0.5, beat), at = [0, 1, 1.5, 3].map(b => b * beat), next = 5 * beat + pause; // Темп: 120
+  const want = [...at, ...at.map(t => t + next), 2 * next, 2 * next + beat];
+  assert.equal(all.length, want.length); all.forEach((n, i) => { near(n.at - all[0]!.at, want[i]!, 0.003, `note ${i + 1}`); assert.ok(!n.cut); });
+} };
 // "▶ Фраза" and "▶ Песня" ask for the microphone themselves; the sample does not wait for the answer.
-for (const [id, count] of [['playPhrase', 3], ['playSong', 8]] as const) CASES[`${id} records`] = { set: { need: '1' }, mic: 'late', async run({ p, song, press, clear, notes, state, button, loud, answer, asked, recorded, log, dialogs }) {
+for (const [id, count] of [['playPhrase', 3], ['playSong', 8]] as const) CASES[`${id} records`] = { set: { pace: '200' }, mic: 'late', async run({ p, song, press, clear, notes, state, button, loud, answer, asked, recorded, log, dialogs }) {
   await song('Проба'); await press('prevPhrase'); await press('prevPhrase'); await clear();
   const began = await p.evaluate(() => performance.now() / 1000); await press(id);
   await p.waitForFunction(() => (window as any).__state() === '0 - now -', undefined, { timeout: 4000 });
@@ -225,7 +232,7 @@ for (const [id, count] of [['playPhrase', 3], ['playSong', 8]] as const) CASES[`
   const end = await recorded(); assert.equal(end.button, 'Начать'); assert.ok(!end.on, 'the microphone is let go');
   assert.equal(await button(), '▶ Песня'); assert.ok(await loud() < 0.002, '"Стоп" stops the sample too'); assert.equal((await notes()).length, 0); assert.deepEqual(dialogs, []);
 } };
-CASES['stopped while the browser asks'] = { set: { need: '1' }, mic: 'late', async run({ p, song, press, answer, asked, recorded, loud, button, state, dialogs }) {
+CASES['stopped while the browser asks'] = { set: { pace: '200' }, mic: 'late', async run({ p, song, press, answer, asked, recorded, loud, button, state, dialogs }) {
   const drop: Record<string, () => Promise<unknown>> = {
     'the song again': async () => { await press('playSong'); await p.waitForTimeout(500); await press('playSong'); },
     'a short note': async () => { await press('playSong'); await p.waitForTimeout(500); await press('play'); },
@@ -246,7 +253,7 @@ CASES['stopped while the browser asks'] = { set: { need: '1' }, mic: 'late', asy
   await song('Проба'); await press('playSong'); await p.waitForTimeout(300); await p.locator('#play').hover(); await p.mouse.down(); await p.waitForTimeout(500);
   await answer(true); assert.equal(await asked(), ++n); assert.equal(await button(), '▶ Песня'); assert.ok(await loud() > 0.01); await p.mouse.up();
 } };
-for (const mic of ['refused', 'none'] as const) CASES[`only listening, microphone ${mic}`] = { set: { need: '0.5' }, mic, async run({ p, song, press, clear, notes, state, log, message, recorded, loud, button, reach, dialogs }) {
+for (const mic of ['refused', 'none'] as const) CASES[`only listening, microphone ${mic}`] = { set: { pace: '100' }, mic, async run({ p, song, press, clear, notes, state, log, message, recorded, loud, button, reach, dialogs }) {
   for (const id of ['playPhrase', 'playSong', 'playPhrase']) {
     await song('Проба'); await press('prevPhrase'); await press('prevPhrase'); await clear(); await press(id); await p.waitForTimeout(400);
     assert.ok(await loud() > 0.01, 'the sample sounds'); assert.match(await message(), /^Без записи/);
@@ -280,15 +287,15 @@ try {
       const { engine, name, c } = job, { server, origin, invite } = await startApp(dist, join(tmp, n++ + '.db')), browser = await launch(engine, silent);
       try {
         const p = await browser.newPage({ viewport: { width: 1280, height: 800 } }); p.setDefaultTimeout(10_000);
-        const { need, sound } = { ...DEFAULT, ...c.set };
+        const { pace, sound } = { ...DEFAULT, ...c.set };
         await p.context().addInitScript(...await enter(origin, invite)); await p.context().addInitScript(spy, c.mic ?? 'given');
-        await p.context().addInitScript(set => { try { for (const [k, v] of Object.entries(set)) localStorage.setItem(k, v); const old = sessionStorage.getItem('old'); if (old === 'null') localStorage.removeItem('sustain-need'); else if (old) localStorage.setItem('sustain-need', JSON.parse(old)); } catch { /* about:blank */ } }, { 'sustain-need': need, 'sustain-sound': sound, 'sustain-tol': '20', 'sustain-exact': '1' });
+        await p.context().addInitScript(set => { try { for (const [k, v] of Object.entries(set)) localStorage.setItem(k, v); const old = JSON.parse(sessionStorage.getItem('old') ?? 'null'); if (old) for (const [i, k] of ['sustain-pace', 'sustain-need'].entries()) if (old[i] === null) localStorage.removeItem(k); else localStorage.setItem(k, old[i]); } catch { /* about:blank */ } }, { 'sustain-pace': pace, 'sustain-sound': sound, 'sustain-tol': '20', 'sustain-exact': '1' });
         const loaded = sound === 'tone' ? null : p.waitForResponse(r => r.url().endsWith(`/sounds/${sound}.mp3`));
         await p.goto(origin); await loaded; if (loaded) await p.waitForTimeout(1500);
         const click = (text: string) => p.getByRole('button', { name: text, exact: true }).first().click();
         const library = async () => { await click('Настройки'); await click('Мои песни'); };
         await library();
-        for (const text of [SHORT, SLOW, HALVES, many('Быстрая', ':0.125'), many('Длинная', '')]) { await click('Вписать ноты руками'); await p.locator('textarea').fill(text); await click('Сохранить'); await p.locator('.name', { hasText: /: (.*)/.exec(text)![1]! }).waitFor(); }
+        for (const text of [SHORT, SLOW, QUARTERS, RHYTHM, many('Быстрая', ':0.125'), many('Длинная', '')]) { await click('Вписать ноты руками'); await p.locator('textarea').fill(text); await click('Сохранить'); await p.locator('.name', { hasText: /: (.*)/.exec(text)![1]! }).waitFor(); }
         const dialogs: string[] = []; p.on('dialog', d => { dialogs.push(d.message()); void d.accept(); });
         const stage: Stage = {
           p, dialogs, press: id => p.locator('#' + id).click(),

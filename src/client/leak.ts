@@ -138,7 +138,8 @@ export class Leak {
     if (Math.max(...levels.slice(0, PAUSE)) < DIP * Math.max(...levels)) return 'leak';
     this.clear = best.part > limit && rest > FAINT;
     if (this.clear || lately && best.part > GOES_ON * limit && rest > GOES_ON * FAINT) return 'voice';
-    return M < FIRST || lately ? 'unsure' : learn();
+    const began = levels.findLastIndex(l => l > DIP * Math.max(...levels)); // looks ago: after a pause a sound is as new as after the start
+    return M < FIRST || began < FIRST || lately ? 'unsure' : learn();
   }
   /** The unexplained part of the very latest, if the leak is still what it was alone: tells at once that the voice has stopped. */
   private asBefore({ delay, of }: Gains, partials: number[], X: Spectrum[], R: Spectrum[]) {

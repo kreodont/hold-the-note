@@ -13,7 +13,7 @@ import { enter, startApp } from './start.ts';
 const args = process.argv.slice(2), engines = [chromium, webkit].filter(b => !args.some(a => a === 'chromium' || a === 'webkit') || args.includes(b.name()));
 const after = (flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1]! : '';
 const tmp = mkdtempSync(join(tmpdir(), 'htn-legato-'));
-const SONG = 'Название: Проба\n\n[Куплет]\nра-ду-ет нас\nC4 C4 C4 F4\n\nра-ду-ет\nF4 F4 C4\n\nра-ду-ет нас\nC4:3 C4 C4:2 F4\n';
+const SONG = 'Название: Проба\n\n[Куплет]\nра-ду-ет нас\nC4 C4 C4 F4\n\nра-ду-ет\nF4 F4 C4\n\nра-ду-ет нас\nC4:6 C4 C4:2 F4\n\nра-ду-ет нас\nC4:0.25 C4:0.25 C4:0.25 F4\n\nра-ду-ет\nC4:4 C4 F4\n';
 
 /** __sing takes [note or 0 for silence, seconds]; the last one goes on. __log keeps every change of the syllables. */
 function singer() {
@@ -55,17 +55,17 @@ const CASES: Record<string, (s: Stage) => Promise<void>> = {
     await p.waitForTimeout(700); assert.equal(await state(), '1 done done now'); assert.ok(await number('#rBest') > 3.4, 'one stretch over both phrases');
   },
   async 'the shortest time'({ p, pick, record, sing, at, state }) {
-    await p.locator('#need').evaluate((e: HTMLInputElement) => { e.value = '0.1'; e.dispatchEvent(new Event('input')); });
-    await pick(0); await record();
-    await sing([60, 0.04], [0, 0.3], [60, 0.05], [0, 0.3], [60, 0.04], [0, 0]); await p.waitForTimeout(1100); assert.equal(await state(), '0 now - - -', 'a blip is not a note');
-    await sing([60, 0]); const one = await at('0 done now - -'), three = await at('0 done done done now'); between(three - one, 0.18, 0.3, 'one breath over two more syllables');
-    await p.waitForTimeout(500); assert.equal(await state(), '0 done done done now', 'another note is not passed');
+    await p.locator('#pace').evaluate((e: HTMLInputElement) => { e.value = '50'; e.dispatchEvent(new Event('input')); });
+    await pick(3); await record(); // a quarter of a beat is 0.08 s, but a tenth of a second is the least that counts
+    await sing([60, 0.04], [0, 0.3], [60, 0.05], [0, 0.3], [60, 0.04], [0, 0]); await p.waitForTimeout(1100); assert.equal(await state(), '3 now - - -', 'a blip is not a note');
+    await sing([60, 0]); const one = await at('3 done now - -'), three = await at('3 done done done now'); between(three - one, 0.18, 0.3, 'one breath over two more syllables');
+    await p.waitForTimeout(500); assert.equal(await state(), '3 done done done now', 'another note is not passed');
   },
   async 'the longest time'({ p, pick, record, sing, at, state }) {
-    await p.locator('#need').evaluate((e: HTMLInputElement) => { e.value = '3'; e.dispatchEvent(new Event('input')); });
-    await pick(0); await record();
-    await sing([60, 2.8], [0, 0.3], [60, 0]); await p.waitForTimeout(5000); assert.equal(await state(), '0 now - - -', 'less than three seconds');
-    const one = await at('0 done now - -'), two = await at('0 done done now -'); between(two - one, 2.98, 3.2, 'the second');
+    await p.locator('#pace').evaluate((e: HTMLInputElement) => { e.value = '300'; e.dispatchEvent(new Event('input')); });
+    await pick(4); await record(); // four beats of 1.9 s: 6 s to hold, then 1.5 s
+    await sing([60, 5.7], [0, 0.3], [60, 0]); await p.waitForTimeout(11_000); assert.equal(await state(), '4 now - -', 'less than six seconds');
+    const one = await at('4 done now -'), two = await at('4 done done now'); between(two - one, 1.48, 1.7, 'the second');
   },
   async 'only full time counts'({ p, pick, record, sing, state }) {
     await pick(0); await record();
@@ -87,14 +87,14 @@ const CASES: Record<string, (s: Stage) => Promise<void>> = {
     between(await at('0 done skip done now') - await at('0 done skip now -'), 0.49, 0.65, 'from the tap');
   },
   async 'the sample leads'({ p, pick, record, sing, at }) {
-    await pick(2); await record(); await sing([60, 0]); await p.locator('#restartPhrase').click(); await p.locator('#playPhrase').click(); // C4 for 1.9 s, 0.7, 1.3, then F4
+    await pick(2); await record(); await sing([60, 0]); await p.locator('#restartPhrase').click(); await p.locator('#playPhrase').click(); // C4 for 3.8 s, 0.7, 1.3, then F4; 3 s, 0.5 and 1 to hold
     const one = await at('2 done now - -'), two = await at('2 done done now -'), three = await at('2 done done done now');
-    between(two - one, 1.6, 2.2, 'the second waits for the sample'); between(three - two, 0.55, 0.9, 'the third too');
+    between(two - one, 1.15, 1.6, 'the second waits for the sample'); between(three - two, 1.05, 1.45, 'the third too');
   },
   async 'the sample is cut'({ p, pick, record, sing, at }) {
     await pick(2); await record(); await sing([60, 0]); await p.locator('#restartPhrase').click(); await p.locator('#playPhrase').click();
-    const one = await at('2 done now - -'); await p.waitForTimeout(200); await p.locator('#play').click();
-    between(await at('2 done done now -') - one, 0.6, 1.3, 'nothing to wait for');
+    const one = await at('2 done now - -'); await p.locator('#play').click();
+    between(await at('2 done done now -') - one, 0.5, 1.1, 'nothing to wait for');
   },
 };
 try {
@@ -107,7 +107,7 @@ try {
       try {
         const p = await browser.newPage({ viewport: { width: 1280, height: 800 } }); p.setDefaultTimeout(10_000);
         await p.context().addInitScript(...await enter(origin, invite)); await p.context().addInitScript(singer);
-        await p.context().addInitScript(() => { try { for (const [k, v] of Object.entries({ 'sustain-need': '0.5', 'sustain-tol': '20', 'sustain-exact': '1' })) localStorage.setItem(k, v); } catch { /* about:blank */ } });
+        await p.context().addInitScript(() => { try { for (const [k, v] of Object.entries({ 'sustain-pace': '100', 'sustain-tol': '20', 'sustain-exact': '1' })) localStorage.setItem(k, v); } catch { /* about:blank */ } });
         await p.goto(origin);
         const press = (text: string) => p.getByRole('button', { name: text, exact: true }).first().click();
         await press('Настройки'); await press('Мои песни'); await press('Вписать ноты руками'); await p.locator('textarea').fill(SONG); await press('Сохранить');

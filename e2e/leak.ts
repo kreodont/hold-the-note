@@ -27,9 +27,11 @@ function leaky({ gain, delay, thin }: Leak) {
     const noise = c.createBufferSource(), room = noise.buffer = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     room.getChannelData(0).forEach((_, i, a) => { a[i] = (Math.random() - 0.5) * 0.0015; });
     noise.loop = true; noise.connect(to); noise.start();
-    w.__sing = async (data: string, loud: number) => {
+    w.__sing = async (data: string, loud: number, late?: number) => {
       const s = c.createBufferSource(), g = c.createGain(); g.gain.value = loud;
-      s.buffer = await c.decodeAudioData(Uint8Array.from(atob(data), x => x.charCodeAt(0)).buffer); s.connect(g); g.connect(to); s.start();
+      s.buffer = await c.decodeAudioData(Uint8Array.from(atob(data), x => x.charCodeAt(0)).buffer); s.connect(g); g.connect(to);
+      // Together with the sample, which begins 0.05 s after the press, or right now.
+      if (late === undefined) s.start(); else { document.getElementById('playSong')!.click(); s.start(c.currentTime + 0.05 + late); }
     };
     return to.stream;
   };
@@ -37,12 +39,16 @@ function leaky({ gain, delay, thin }: Leak) {
 // Nobody sings evenly: every note is a little off in its own way and wanders, but never leaves the corridor, so
 // only the silence between them tells one from the next. The recorded voice has an rms of 0.24.
 const living = (k: number) => (t: number) => [5, -6, 3, -4][k % 4]! + 6 * Math.sin(2 * Math.PI * 5.5 * t) + 5 * Math.sin(2 * Math.PI * (0.9 + 0.2 * k) * t + k);
-const song = (notes: number[], len = 0.9, gap = 0.2): Sung[] => notes.map((midi, k) => ({ midi, len, gap, off: living(k) }));
+/** The last note is held for `last`, the others for `len`. */
+const song = (notes: number[], len = 0.9, gap = 0.2, last = len): Sung[] => notes.map((midi, k) => ({ midi, len: k === notes.length - 1 ? last : len, gap, off: living(k) }));
+/** That phrase: its last note takes three beats of 0.64 s and starts anew if it leaves the corridor even for a moment, so it wanders
+    less: a leak as loud as the voice adds some cents of its own. */
+const TAKEN = song([60, 60, 60, 65], 0.9, 0.2, 1.8).map((n, k) => k < 3 ? n : { ...n, off: (t: number) => living(3)(t) / 2 });
 
-type Stage = { p: Page; hold(): Promise<void>; lift(): Promise<void>; sing(notes: Sung[], loud?: number): Promise<void>; chips(): Promise<string>; number(id: string): Promise<number> };
+type Stage = { p: Page; hold(): Promise<void>; lift(): Promise<void>; sing(notes: Sung[], loud?: number, /** presses "▶ Песня" and comes in so much later than it, s */ late?: number): Promise<void>; chips(): Promise<string>; number(id: string): Promise<number> };
 type Case = { name: string; sound: string; leak: Leak; set?: Record<string, string>; run(s: Stage): Promise<void> };
 /** Exactly as on the picture of the singer who kept silent: the last phrase of the common song, C4 C4 C4 F4. */
-const PHRASE = { 'sustain-mode': 'song', 'sustain-phrase-elochka': '4', 'sustain-need': '0.5', 'sustain-tol': '20', 'sustain-exact': '1' };
+const PHRASE = { 'sustain-mode': 'song', 'sustain-phrase-elochka': '4', 'sustain-pace': '160', 'sustain-tol': '20', 'sustain-exact': '1' };
 const silent = async ({ p, hold, lift, chips, number }: Stage) => {
   await hold();
   await p.waitForTimeout(5000); await lift(); await p.waitForTimeout(700);
@@ -51,8 +57,8 @@ const silent = async ({ p, hold, lift, chips, number }: Stage) => {
 };
 const sings = async ({ p, hold, sing, chips }: Stage, loud: number, wait = 900) => {
   await hold(); await p.waitForTimeout(wait);
-  await sing(song([60, 60, 60, 65]), loud);
-  await p.waitForFunction(() => /Фраза спета: 4 из 4/.test(document.getElementById('songMsg')!.textContent!), undefined, { timeout: 7000 }).catch(async () => assert.fail('stuck at ' + await chips()));
+  await sing(TAKEN, loud);
+  await p.waitForFunction(() => /Фраза спета: 4 из 4/.test(document.getElementById('songMsg')!.textContent!), undefined, { timeout: 8000 }).catch(async () => assert.fail('stuck at ' + await chips()));
 };
 const CASES: Case[] = [
   // Main: what was on the picture.
@@ -92,8 +98,8 @@ const CASES: Case[] = [
     await p.waitForTimeout(9000);
     assert.equal(await p.locator('#phrase').inputValue(), '1'); assert.equal(await p.locator('.chip.done').count(), 0, 'the leak has sung a syllable'); assert.equal(await number('#rTotal'), 0, 'the leak is drawn as a voice');
   } },
-  // The fastest pace: a tenth of a second heard by mistake would be a syllable sung.
-  ...([['tone', { gain: 0.1, delay: 0.12 }], ['piano', { gain: 0.2, delay: 0.02, thin: true }], ['choir', { gain: 0.1, delay: 0.2 }]] as const).map(([sound, leak]): Case => ({ name: `fastest, silent, ${sound}`, sound, leak, set: { 'sustain-need': '0.1' }, async run({ p, number }) {
+  // The fastest pace: 0.12 s heard by mistake would be a syllable sung.
+  ...([['tone', { gain: 0.1, delay: 0.12 }], ['piano', { gain: 0.2, delay: 0.02, thin: true }], ['choir', { gain: 0.1, delay: 0.2 }]] as const).map(([sound, leak]): Case => ({ name: `fastest, silent, ${sound}`, sound, leak, set: { 'sustain-pace': '50' }, async run({ p, number }) {
     await p.locator('#play').click(); await p.waitForTimeout(600);
     for (const id of ['#playPhrase', '#playSong']) {
       await p.locator(id).click(); await p.locator('#start.recording').waitFor(); let done = 0;
@@ -101,17 +107,31 @@ const CASES: Case[] = [
       assert.equal(done, 0, `${id}: the leak has sung a syllable`); assert.equal(await number('#rTotal'), 0, `${id}: the leak is drawn as a voice`);
     }
   } })),
-  { name: 'song, singing along', sound: 'tone', leak: { gain: 0.1, delay: 0.12 }, set: { 'sustain-need': '1' }, async run({ p, sing, chips }) {
+  { name: 'song, singing along', sound: 'tone', leak: { gain: 0.1, delay: 0.12 }, set: { 'sustain-pace': '300' }, async run({ p, sing, chips }) {
     const { sections } = parseSong(ELOCHKA).song!, notes = sections[0]!.phrases[0]!.notes.map(n => n.midi);
     await p.locator('#play').click(); await p.waitForTimeout(1200);
     await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); await p.locator('#playSong').click();
-    await sing(song(notes, 1.22, 0.08), 0.3);
-    await p.waitForFunction(() => document.querySelectorAll('.chip').length === document.querySelectorAll('.chip.done').length, undefined, { timeout: 15_000 }).catch(async () => assert.fail('stuck at ' + await chips()));
+    await sing(song(notes, 1.12, 0.07, 3.4), 0.3);
+    await p.waitForFunction(() => document.querySelectorAll('.chip').length === document.querySelectorAll('.chip.done').length, undefined, { timeout: 18_000 }).catch(async () => assert.fail('stuck at ' + await chips()));
   } },
+  // The common song at its real speed, 0.4 s for a syllable: whoever sings it right, always a little behind, has it counted.
+  // Not every syllable: it takes up to 0.2 s to tell a voice from the leak after a silence, so the first of a phrase may be lost.
+  ...([['tone', 100, 0.03], ['tone', 100, 0.15], ['piano', 100, 0.08], ['choir', 100, 0.08], ['choir', 70, 0.05]] as const).map(([sound, percent, late]): Case => ({ name: `real speed, ${sound}, ${percent}%, ${late} s late`, sound, leak: { gain: 0.05, delay: 0.1 }, set: { 'sustain-pace': String(percent) }, async run({ p, sing }) {
+    const { sections, tempo } = parseSong(ELOCHKA).song!, phrases = sections.flatMap(s => s.phrases), beat = 60 / tempo * percent / 100, want = phrases.map(x => x.notes.length);
+    await p.locator('#play').click(); await p.waitForTimeout(700); await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); await p.waitForTimeout(500);
+    await p.evaluate(() => { const w = window as any, box = document.getElementById('chips')!; w.__most = {}; new MutationObserver(() => { const n = (document.getElementById('phrase') as HTMLSelectElement).value; w.__most[n] = Math.max(w.__most[n] ?? 0, box.querySelectorAll('.done').length); }).observe(box, { subtree: true, childList: true, attributes: true }); });
+    let k = 0;
+    await sing(phrases.flatMap(x => x.notes.map(({ midi, beats }, i) => { const all = beats * beat, gap = Math.min(0.06, all / 5); return { midi, len: all - gap, gap: gap + (i === x.notes.length - 1 ? Math.max(0.5, beat) : 0), off: living(k++) }; })), 0.1, late);
+    await p.waitForFunction(() => document.getElementById('playSong')!.textContent === '▶ Песня', undefined, { timeout: 40_000 }); await p.waitForTimeout(300);
+    const got = Object.values(await p.evaluate(() => (window as any).__most as Record<string, number>));
+    console.log(`  ${sound}, ${percent}%, ${late}: ${got.join(' ')} of ${want.join(' ')}`);
+    assert.equal(got.length, want.length);
+    assert.ok(got.every((n, i) => n >= want[i]! - 2) && got.reduce((a, n) => a + n, 0) >= 0.9 * want.reduce((a, n) => a + n, 0), `${got.join(' ')} of ${want.join(' ')}`);
+  } })),
   { name: 'the sample is over', sound: 'choir', leak: { gain: 0.1, delay: 0.2 }, async run({ p, hold, lift, sing, chips }) {
     await hold(); await p.waitForTimeout(1500); await lift(); await p.waitForTimeout(800); // as quiet as the leak was
-    await sing(song([60, 60, 60, 65]), 0.04);
-    await p.waitForFunction(() => document.querySelectorAll('.chip.done').length === 4, undefined, { timeout: 6000 }).catch(async () => assert.fail('stuck at ' + await chips()));
+    await sing(TAKEN, 0.04);
+    await p.waitForFunction(() => document.querySelectorAll('.chip.done').length === 4, undefined, { timeout: 7000 }).catch(async () => assert.fail('stuck at ' + await chips()));
   } },
 ];
 try {
@@ -130,7 +150,7 @@ try {
         await c.run({
           p, lift: () => p.mouse.up(),
           async hold() { await p.mouse.move(box.x + 20, box.y + 20); await p.mouse.down(); await p.locator('#start.recording').waitFor(); },
-          sing: (notes, loud = 1) => p.evaluate(([d, l]) => (window as any).__sing(d, l), [readFileSync(voice(join(tmp, id + '-sung.wav'), notes, 0.5)).toString('base64'), loud] as const),
+          sing: (notes, loud = 1, late) => p.evaluate(([d, l, t]) => (window as any).__sing(d, l, t), [readFileSync(voice(join(tmp, id + '-sung.wav'), notes, 0.5)).toString('base64'), loud, late] as const),
           chips: () => p.locator('.chip').evaluateAll(all => all.map(e => e.className.slice(5) || '-').join(' ')),
           number: async at => parseFloat((await p.locator(at).textContent())!.replace(',', '.')),
         });

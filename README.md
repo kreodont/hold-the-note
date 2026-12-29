@@ -16,15 +16,17 @@ PLAYWRIGHT_BROWSERS_PATH=node_modules/.browsers npm run e2e            # both en
 
 - **Entering.** Without a library of their own a visitor sees only the entry screen. The owner makes one link for the whole choir (`/#c=...`, can be replaced or switched off) or a one-time personal invitation (`/#i=...`). Entering creates a random personal key on the phone. The personal link `/#k=...` is that key: it signs in on another device and brings the songs back after a lost phone. There is no email, password or reset.
 - **The common song** comes from the server (`/api/common`) to those who have entered.
-- **Songs** are plain text (`src/shared/song.ts`), the same on the page, in MCP and in storage: a line of words with syllables split by hyphens, then a line with as many notes.
+- **Songs** are plain text (`src/shared/song.ts`), the same on the page, in MCP and in storage: a line of words with syllables split by hyphens, then a line with as many notes. `C4:2` is a note of two beats; the optional line `Темп: 104` above the first phrase is the number of quarter notes a minute, 96 without it.
 - **Sharing.** A link opens one song and can be revoked; a group is a shelf several people see.
 - **Assistants** use `/mcp` (Streamable HTTP) and sign in with OAuth on the trainer's own page, or with a key made in "Мой агент".
 
-A syllable counts once its note has been held in the corridor for the time set in "Держать", from 0.1 to 3 s. The same note repeated needs no silence between the syllables: one breath passes them one after another, each for its own full time. Pieces broken by a silence are not added up. While "▶ Фраза" or "▶ Песня" leads, the next syllable waits for its note in the sample.
+Notes last as long as the song says, by its tempo and their beats; "Длительность нот" in the settings stretches all of them, from 50 % (twice as fast) to 300 % (three times slower).
 
-"▶ Песня" plays all the phrases one after another, with a pause of one note but at least half a second between them, and the screen follows; pressed again, it stops. A page out of sight stops any sample.
+A syllable counts once its note has been held in the corridor for 0.8 of the length the sample gives it, but at least 0.1 s. The same note repeated needs no silence between the syllables: one breath passes them one after another, each for its own full time. Pieces broken by a silence are not added up. While "▶ Фраза" or "▶ Песня" leads, the next syllable waits for its note in the sample, and a note begun in time may still be finished after the sample has gone on to the next one: a voice is always a little behind.
 
-While a sample sounds, the page compares the microphone with what it plays (`src/client/leak.ts`): a sample leaking from the headphones is not taken for a voice, while a voice singing the same note over it is, even when it is no louder than the leak. While it is not yet clear which of the two is heard, the time is kept and counts once it turns out to be a voice. During recording the sample is played softer, so that less of it leaks.
+"▶ Песня" plays all the phrases one after another, with a pause of one beat but at least half a second between them, and the screen follows; pressed again, it stops. A page out of sight stops any sample.
+
+While a sample sounds, the page compares the microphone with what it plays (`src/client/leak.ts`): a sample leaking from the headphones is not taken for a voice, while a voice singing the same note over it is, even when it is no louder than the leak. While it is not yet clear which of the two is heard, the time is kept and counts once it turns out to be a voice. After a silence that takes up to 0.2 s, so in a fast song the first syllable of a phrase may be missed. During recording the sample is played softer, so that less of it leaks.
 
 The sample can be a tone, a piano or a choir; the recordings are CC BY, see [web/sounds/LICENSE.txt](web/sounds/LICENSE.txt).
 
