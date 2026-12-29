@@ -21,12 +21,14 @@ const TONE = { gain: 0.25, attack: 0.04, release: 0.08 };
 // An iPhone with the ringer off also mutes a web page, unless the page says it plays media
 // (WebKit bug 251532). A page that only plays gets no microphone, so recording has its own type.
 let recording = false;
+// While recording the sample is played softer: its leak becomes quieter with it, the voice does not.
+const SOFT = 0.3, volume = () => recording ? SOFT : 1;
 function declare() {
   const session = (navigator as { audioSession?: { type: string } }).audioSession, type = recording ? 'play-and-record' : 'playback';
   if (session && session.type !== type) session.type = type;
 }
 /** To be called before the microphone is asked for and after it is let go. */
-export function microphone(on: boolean) { recording = on; declare(); }
+export function microphone(on: boolean) { recording = on; declare(); for (const v of voices) v.soften(); }
 
 let ctx: AudioContext | undefined, sent: AnalyserNode | undefined, chosen = 'tone';
 export async function audio(): Promise<AudioContext> {
@@ -56,7 +58,7 @@ export function chooseSound(name: string) { hush(); chosen = name; void loadSoun
 // Only one sample is heard at a time: whatever starts one first silences everything sounding, queued or
 // still waiting for the phone to allow sound (such a start sees that its turn has passed).
 const CUT = 0.04, AHEAD = 0.015; // seconds: short but without a click; the page's clock may lag behind the sound
-type Voice = { end(t?: number): void; cut(): void };
+type Voice = { end(t?: number): void; cut(): void; soften(): void };
 let voices: Voice[] = [], turn = 0, queue = 0;
 export function hush(): number {
   for (const v of voices) v.cut();
@@ -87,7 +89,7 @@ export async function playNotes(notes: { midi: number; len: number }[], onNote: 
 
 /** Starts a note; end(t) makes it fade out so that it is silent at t (or as soon as the fade allows). */
 function startVoice(c: AudioContext, midi: number, at: number): Voice {
-  const bank = SOUNDS[chosen], sampled = bank?.buffer, gain = c.createGain(), out = c.createGain();
+  const bank = SOUNDS[chosen], sampled = bank?.buffer, gain = c.createGain(), soft = c.createGain(), out = c.createGain();
   const { gain: level, attack, release } = sampled ? bank : TONE;
   let src: AudioBufferSourceNode | OscillatorNode, endAt = Infinity;
   if (bank && sampled) {
@@ -104,7 +106,8 @@ function startVoice(c: AudioContext, midi: number, at: number): Voice {
   }
   gain.gain.setValueAtTime(0, at);
   gain.gain.linearRampToValueAtTime(level, at + attack);
-  src.connect(gain).connect(out).connect(c.destination); out.connect(sent!);
+  soft.gain.value = volume();
+  src.connect(gain).connect(soft).connect(out).connect(c.destination); out.connect(sent!);
   const levelAt = (t: number) => level * Math.max(0, Math.min(1, (t - at) / attack, (endAt - t) / release));
   const voice: Voice = {
     // Fades apart from the note's own rise and fall, which may be under way.
@@ -114,6 +117,7 @@ function startVoice(c: AudioContext, midi: number, at: number): Voice {
       out.gain.setValueAtTime(1, from); out.gain.linearRampToValueAtTime(0, from + CUT);
       src.stop(from + CUT + 0.05);
     },
+    soften() { soft.gain.setTargetAtTime(volume(), c.currentTime, 0.04); },
     end(t = 0) {
       if (c.state !== 'running') out.disconnect(); // interrupted: do not come back later
       const from = Math.max(c.currentTime, t - release), v = levelAt(from);

@@ -4,7 +4,7 @@
 export function detectPitch(data: Float32Array, rate: number): number | null {
   let rms = 0;
   for (const v of data) rms += v * v;
-  if (Math.sqrt(rms / data.length) < 0.003) return null;
+  if (Math.sqrt(rms / data.length) < 0.002) return null;
   const half = Math.floor(data.length / 2), minLag = Math.floor(rate / 1100), maxLag = Math.min(half - 1, Math.floor(rate / 50));
   const d = new Float32Array(maxLag + 2);
   for (let lag = 1; lag <= maxLag + 1; lag++) {

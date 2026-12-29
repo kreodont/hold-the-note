@@ -63,6 +63,16 @@ const CASES: Case[] = [
   { name: 'silent, loud choir', sound: 'choir', leak: { gain: 0.4, delay: 0.15 }, run: silent },
   { name: 'taken anew, singing before the recording', sound: 'choir', leak: { gain: 0.05, delay: 0.1 }, run: s => sings(s, 0.5, 0) },
   { name: 'quiet voice, hardly any leak', sound: 'choir', leak: { gain: 0.005, delay: 0.1 }, run: s => sings(s, 0.08) },
+  // A raw microphone: the voice has an rms of 0.01 or less.
+  { name: 'raw microphone, choir', sound: 'choir', leak: { gain: 0.05, delay: 0.12 }, run: s => sings(s, 0.04) },
+  { name: 'raw microphone, choir, at once', sound: 'choir', leak: { gain: 0.05, delay: 0.2 }, run: s => sings(s, 0.04, 0) },
+  { name: 'raw microphone, tone', sound: 'tone', leak: { gain: 0.05, delay: 0.06 }, run: s => sings(s, 0.04) },
+  { name: 'raw microphone, piano', sound: 'piano', leak: { gain: 0.1, delay: 0.2, thin: true }, run: s => sings(s, 0.025, 0) },
+  // The leak is as loud as the voice; on the note of the sample that does not matter.
+  { name: 'raw microphone, as loud as the leak', sound: 'choir', leak: { gain: 0.2, delay: 0.12 }, async run({ p, hold, sing, chips }) {
+    await hold(); await p.waitForTimeout(900); await sing(song([60, 60, 60]), 0.04); await p.waitForTimeout(3800);
+    assert.equal(await chips(), 'done done done now');
+  } },
   { name: 'one long note', sound: 'choir', leak: { gain: 0.05, delay: 0.06 }, async run({ p, hold, sing, chips }) {
     await hold(); await p.waitForTimeout(900); await sing(song([60], 4), 0.3); await p.waitForTimeout(3700);
     assert.equal(await chips(), 'done done done now', 'one breath passes the syllables of its note and stops at another');

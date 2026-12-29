@@ -91,9 +91,9 @@ async function run(engine: typeof chromium) {
           await p.locator('#openSettings').tap();
           await Promise.all([sound === 'tone' ? null : p.waitForResponse(r => r.url().endsWith(`/sounds/${sound}.mp3`) && r.ok()), p.locator('#sound').selectOption(sound)]);
           await p.locator('#closeSettings').tap(); await p.waitForTimeout(1500);
-          const lift = await finger(p); await p.waitForTimeout(3000);
+          const lift = await finger(p); await p.waitForTimeout(3000); // recording by now, so the sample is soft
           const held = await loud(p); await lift(); await p.waitForTimeout(450); const after = await loud(p);
-          assert.ok(held > 0.01 && after < 0.002, `${sound}: held ${held}, lifted ${after}`);
+          assert.ok(held > 0.004 && after < 0.002, `${sound}: held ${held}, lifted ${after}`);
         }
         await p.context().setOffline(true);
         await p.locator('#nextPhrase').tap(); await p.locator('#prevPhrase').tap();

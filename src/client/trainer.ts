@@ -16,7 +16,7 @@ const fmt = (x: number, d = 1) => x.toFixed(d).replace('.', ',');
 
 export type Choice = { id: string; shelf: string; song: Song };
 type Row = { section: string; text: string; notes: number[]; beats: number[]; syl: string[] };
-type Sample = { t: number; cents: number | null; dt: number };
+type Sample = { t: number; cents: number | null; dt: number; /** not known yet whether it is a voice */ maybe?: number };
 
 let choices: Choice[] = [], PHRASES: Row[] = [], current: Choice;
 const need = () => +$('need').value;
@@ -195,7 +195,7 @@ function noteDone(skipped: boolean) {
 }
 
 let rate = 0, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, sent: Float32Array<ArrayBuffer>, leak: Leak, raf = 0, startedAt = 0;
-let samples: Sample[] = [], lastTs: number | null = null, holdStart: number | null = null, countFrom = 0 /* what was held before belongs to the previous syllable */, best = 0;
+let samples: Sample[] = [], lastTs: number | null = null, holdStart: number | null = null, countFrom = 0 /* what was held before belongs to the previous syllable */, best = 0, voiced = false;
 
 async function listMics() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -222,42 +222,51 @@ function centsOff(freq: number, midi: number) {
 }
 function tick(ts: number) {
   analyser.getFloatTimeDomainData(buf); played(sent);
-  const own = leak.only(buf, sent, performance.now()), f = own ? null : detectPitch(buf.subarray(-4096), rate); // our own sample is not a voice
+  const heard = leak.hears(buf, sent, performance.now()), sure = heard === 'voice'; // our own sample is not a voice
+  const f = heard === 'leak' ? null : detectPitch(buf.subarray(-4096), rate);
   const t = (ts - startedAt) / 1000, dt = lastTs ? (ts - lastTs) / 1000 : 0;
   lastTs = ts;
-  quiet.heard(!!f, performance.now());
+  quiet.heard(sure && !!f, performance.now());
   carryOn(t);
   if (f) {
     const m = 69 + 12 * Math.log2(f / 440), next = centsOff(f, target()), r = Math.round(m);
     const drawn = tail ? centsOff(f, tail.midi) : Infinity;
     if (Math.abs(drawn) > Math.abs(next)) tail = null;
     const cents = tail ? drawn : next;
-    samples.push({ t, cents, dt });
-    $('sung').textContent = latin(r);
-    $('sungName').textContent = ruName(r);
-    $('cents').textContent = (cents > 0 ? '+' : '') + Math.round(cents);
-    $('cents').style.color = Math.abs(cents) <= tol() ? 'var(--ok)' : Math.abs(cents) <= 2 * tol() ? 'var(--warn)' : 'var(--bad)';
-    const mark = $('mark'); mark.style.display = 'block';
-    mark.style.left = (50 + Math.max(-100, Math.min(100, cents)) / 2) + '%';
+    if (sure) {
+      voiced = true;
+      // It was a voice all along: the time before it was certain counts too.
+      for (let i = samples.length - 1; i >= 0 && samples[i]!.maybe !== undefined; i--) { samples[i]!.cents = samples[i]!.maybe!; delete samples[i]!.maybe; }
+      samples.push({ t, cents, dt });
+      $('sung').textContent = latin(r);
+      $('sungName').textContent = ruName(r);
+      $('cents').textContent = (cents > 0 ? '+' : '') + Math.round(cents);
+      $('cents').style.color = Math.abs(cents) <= tol() ? 'var(--ok)' : Math.abs(cents) <= 2 * tol() ? 'var(--warn)' : 'var(--bad)';
+      const mark = $('mark'); mark.style.display = 'block';
+      mark.style.left = (50 + Math.max(-100, Math.min(100, cents)) / 2) + '%';
+    } else { samples.push({ t, cents: null, dt, maybe: cents }); if (!voiced) showNothing(); } // a moment of doubt does not flicker
     if (tail) { if (Math.abs(cents) > tol()) tail.since = null; else tail.since ??= t; }
     else if (Math.abs(cents) > tol()) holdStart = null;
     else holdStart ??= t;
   } else {
     samples.push({ t, cents: null, dt });
-    $('sung').textContent = '—'; $('sungName').textContent = ''; $('cents').textContent = '—'; $('cents').style.color = '';
-    $('mark').style.display = 'none';
+    showNothing(); voiced = false;
     holdStart = null; tail = null;
   }
   showScale();
-  const since = tail ? tail.since : holdStart, hold = since === null ? 0 : t - since;
+  const since = tail ? tail.since : holdStart, hold = since === null || !voiced ? 0 : t - since;
   if (mode === 'song' && noteIdx < PHRASES[phraseIdx]!.notes.length) {
     noteStartedAt = noteStartedAt ?? ts;
-    if (holdStart !== null && t - Math.max(holdStart, countFrom) >= need()) noteDone(false);
+    if (sure && holdStart !== null && t - Math.max(holdStart, countFrom) >= need()) noteDone(false);
   }
-  best = Math.max(best, hold);
+  if (sure) best = Math.max(best, hold);
   $('hold').textContent = fmt(hold);
   updateResults(); drawGraph();
   raf = requestAnimationFrame(tick);
+}
+function showNothing() {
+  $('sung').textContent = '—'; $('sungName').textContent = ''; $('cents').textContent = '—'; $('cents').style.color = '';
+  $('mark').style.display = 'none';
 }
 function updateResults() {
   const voiced = samples.filter((s): s is Sample & { cents: number } => s.cents !== null);
@@ -341,7 +350,7 @@ async function startRecording(here = false) {
     buf = new Float32Array(Leak.length); sent = new Float32Array(Leak.length); leak = new Leak(rate);
     c.createMediaStreamSource(stream).connect(analyser);
   } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
-  samples = []; best = 0; holdStart = null; countFrom = 0; lastTs = null; startedAt = performance.now();
+  samples = []; best = 0; voiced = false; holdStart = null; countFrom = 0; lastTs = null; startedAt = performance.now();
   say('');
   if (here) {
     tail = null; noteStartedAt = null;

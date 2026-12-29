@@ -1,15 +1,18 @@
-// Tells a voice from our own sample that has leaked from the headphones into the microphone. We know what
-// is being played, so the microphone is compared with it: a leak is the same sound, later and quieter. How
-// much quieter is learned for each part of the spectrum; whatever is clearly louder than that is a voice,
-// also one singing the very note of the sample.
+// Tells a voice from our own sample that has leaked from the headphones into the microphone. We know what is
+// being played, and a leak is the same sound, later and quieter: one delay and one gain for each partial explain
+// all of it. A voice, even on the very note of the sample, wanders by itself, so a good part of it stays
+// unexplained. How loud either is does not matter, so a quiet microphone is as good as a loud one.
 const LONG = 32768, STEP = 128, SIZE = 1024; // samples: of the page's sound; the last two of one thinned out to about 12 kHz
-const FRAME = 4096; // what detectPitch looks at
-const LATEST = 0.35; // s, the longest way out through the headphones and back through the microphone
-const MARGIN = 1.5 ** 2; // louder than expected by more than this is not a leak (here and below: in power)
-const FAINT = 0.003; // as in detectPitch
-const GUESS = 0.3 ** 2; // how loud a leak may be until it has been heard
-const SAME = 0.18; // nothing but a leak follows the sample so closely: a voice on the same note wanders
-const BANDS = 20, bandOf = (hz: number) => Math.min(BANDS - 1, Math.max(0, Math.floor(3 * Math.log2(hz / 60))));
+const FRAME = 4096; // samples enough to tell one moment from another
+const LATEST = 0.4; // s, the longest way out through the headphones and back through the microphone
+const WHOLE = 47, FIRST = 32; // looks compared, about 0.5 s, and how many are needed to say that there is no voice
+const WAKE = 0.25; // s, a microphone just turned on changes its level by itself
+const LEAST = 0.1, ECHO = 0.4; // the unexplained part of a mere leak: noise, and the echo of a sample that changes
+const LATER = 10; // looks, about 0.1 s: the echo of a room
+const GOES_ON = 0.8; // a voice just heard needs less than this to begin with
+const DOUBT = 500; // ms: for a moment a voice may sound just like the sample
+const PAUSE = 6, DIP = 0.25 ** 2; // looks, and the power left: the voice has stopped, the sample goes on
+const FAINT = 0.0008; // rms
 
 const window = Float64Array.from({ length: SIZE }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / SIZE));
 const cos = Float64Array.from({ length: SIZE / 2 }, (_, i) => Math.cos(2 * Math.PI * i / SIZE)), sin = Float64Array.from({ length: SIZE / 2 }, (_, i) => -Math.sin(2 * Math.PI * i / SIZE));
@@ -20,37 +23,70 @@ function fft(re: Float64Array, im: Float64Array) {
     let bit = SIZE >> 1;
     for (; j & bit; bit >>= 1) j ^= bit;
     j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j]!, re[i]!]; [im[i], im[j]] = [im[j]!, im[i]!]; }
+    if (i < j) { const a = re[i]!, b = im[i]!; re[i] = re[j]!; im[i] = im[j]!; re[j] = a; im[j] = b; }
   }
-  for (let len = 2; len <= SIZE; len *= 2) for (let i = 0; i < SIZE; i += len) for (let k = 0; k < len / 2; k++) {
-    const c = cos[k * SIZE / len]!, s = sin[k * SIZE / len]!, a = i + k, b = a + len / 2, x = re[b]! * c - im[b]! * s, y = re[b]! * s + im[b]! * c;
+  for (let half = 1; half < SIZE; half *= 2) for (let i = 0; i < SIZE; i += 2 * half) for (let k = 0; k < half; k++) {
+    const c = cos[k * SIZE / half / 2]!, s = sin[k * SIZE / half / 2]!, a = i + k, b = a + half, x = re[b]! * c - im[b]! * s, y = re[b]! * s + im[b]! * c;
     re[b] = re[a]! - x; im[b] = im[a]! - y; re[a]! += x; im[a]! += y;
   }
 }
 
+/** How many samples have come since the last time, by the sound itself: the page has its own clock, and what it gets of
+    the two sounds at one moment is not always of one moment. */
+function since(last: Float32Array, sound: Float32Array, about: number, most: number): number | null {
+  for (let off = 0; off < LONG; off += 128) for (const n of [about - off, about + off]) if (n >= 0 && n <= most) {
+    let i = 1; while (i < FRAME && Math.abs(sound[LONG - n - i]! - last[LONG - i]!) <= 0.01 * Math.abs(last[LONG - i]!)) i += 7;
+    if (i >= FRAME) return n;
+  }
+  return null;
+}
+
+/** `unsure`: too little has been heard yet; what follows tells whether it was a voice. */
+export type Heard = 'voice' | 'leak' | 'unsure';
+type Spectrum = Float64Array; // real and imaginary parts in turn
+type Gains = { delay: number; of: Map<number, [number, number]> };
+
 export class Leak {
   static readonly length = LONG;
-  private thin: number; private bins: number; private count: number; private late: number; private band: Uint8Array; private lowest: number;
-  private gain = new Float64Array(BANDS).fill(GUESS); private known = new Uint8Array(BANDS); // power, by parts of the spectrum
-  private loud = new Float64Array(BANDS); private tested = 0; private streak = 0; private aloneSince: number | null = null;
+  private rate: number; private thin: number; private hop: number; private low: number; private bins: number; private late: number; private size: number;
+  // The latest looks at the microphone and at the sample, in a ring; for each, how many in a row the microphone has been on.
+  private X: Spectrum[]; private R: Spectrum[]; private on: Uint32Array; private at = 0; private have = 0;
   private re = new Float64Array(SIZE); private im = new Float64Array(SIZE);
-  private X: Float64Array[]; private R: Float64Array[]; // spectra of the microphone and of the sample, the latest first
+  private last: { mic: Float32Array; played: Float32Array } | null = null; private lastAt = 0;
+  private due = 0; private ahead = 0; // samples: from the end of the microphone to that of the next look; how much newer the played sound is
+  private clear = false; private voiceAt = -Infinity; // a voice beyond doubt
+  private alone: Gains | null = null; // the leak when nothing else was heard
 
   constructor(rate: number) {
-    this.thin = Math.max(1, Math.round(rate / 12000));
+    this.rate = rate; this.thin = Math.max(1, Math.round(rate / 12000)); this.hop = STEP * this.thin;
     const r = rate / this.thin;
-    this.count = Math.floor((LONG / this.thin - SIZE) / STEP) + 1;
-    this.late = Math.min(Math.ceil(LATEST * r / STEP), Math.max(0, this.count - 12));
-    this.bins = Math.floor(5000 / r * SIZE); this.lowest = Math.ceil(70 / r * SIZE);
-    this.band = Uint8Array.from({ length: this.bins }, (_, k) => bandOf(k * r / SIZE));
-    const make = () => Array.from({ length: this.count }, () => new Float64Array(this.bins * 2));
-    this.X = make(); this.R = make();
+    this.low = Math.ceil(70 / r * SIZE); this.bins = Math.floor(5000 / r * SIZE);
+    this.late = Math.ceil(LATEST * r / STEP); this.size = this.late + WHOLE + 1;
+    const make = () => Array.from({ length: this.size }, () => new Float64Array(this.bins * 2));
+    this.X = make(); this.R = make(); this.on = new Uint32Array(this.size);
   }
-  private look(mic: Float32Array, played: Float32Array, m: number) {
-    const { thin, bins, re, im } = this, from = LONG - (SIZE + m * STEP) * thin, X = this.X[m]!, R = this.R[m]!;
-    for (let i = 0; i < SIZE; i++) {
+
+  /** What the microphone hears now. Both are the latest LONG samples of the same moment; `now` in ms. */
+  hears(mic: Float32Array, played: Float32Array, now: number): Heard {
+    const { thin, hop, late, last } = this, most = LONG - SIZE * thin, about = Math.round((now - this.lastAt) / 1000 * this.rate / 128) * 128;
+    const come = last ? since(last.mic, mic, about, most) : null, too = last && come !== null ? since(last.played, played, come, most) : null;
+    (this.last ??= { mic: new Float32Array(LONG), played: new Float32Array(LONG) }).mic.set(mic); this.last.played.set(played); this.lastAt = now;
+    if (come !== null && too !== null) { this.due += come; this.ahead += too - come; } else { this.have = this.ahead = 0; this.due = Math.floor(most / hop) * hop; }
+    for (; this.due >= Math.max(0, -this.ahead); this.due -= hop) this.look(mic, LONG - this.due, played, LONG - this.due - this.ahead);
+    let sound = false; // for as long as it can still arrive
+    for (let i = Math.max(0, LONG - (SIZE * thin + late * hop)); i < LONG && !sound; i++) sound = Math.abs(played[i]!) > 1e-5;
+    if (!sound) this.alone = null;
+    const heard = sound ? this.judge(now - this.voiceAt < DOUBT) : 'voice';
+    if (this.clear) this.voiceAt = now; else if (heard === 'leak') this.voiceAt = -Infinity;
+    return heard;
+  }
+  private look(mic: Float32Array, micEnd: number, played: Float32Array, playedEnd: number) {
+    const { thin, bins, re, im, on, size } = this, before = on[this.at]!, at = this.at = (this.at + 1) % size, X = this.X[at]!, R = this.R[at]!;
+    let off = 0;
+    for (let i = 0, a = micEnd - SIZE * thin, b = playedEnd - SIZE * thin; i < SIZE; i++) {
       let x = 0, r = 0;
-      for (let k = 0, at = from + i * thin; k < thin; k++, at++) { x += mic[at]!; r += played[at]!; }
+      for (let k = 0; k < thin; k++) { x += mic[a++]!; r += played[b++] ?? 0; }
+      if (!x) off++;
       re[i] = x / thin * window[i]!; im[i] = r / thin * window[i]!;
     }
     fft(re, im); // two real signals at once
@@ -58,71 +94,59 @@ export class Leak {
       const n = (SIZE - k) % SIZE, a = re[k]!, b = im[k]!, c = re[n]!, d = im[n]!;
       X[2 * k] = (a + c) / 2; X[2 * k + 1] = (b - d) / 2; R[2 * k] = (b + d) / 2; R[2 * k + 1] = (c - a) / 2;
     }
-  }
-  private power(S: Float64Array) {
-    const p = new Float64Array(BANDS);
-    for (let k = this.lowest; k < this.bins; k++) p[this.band[k]!]! += S[2 * k]! ** 2 + S[2 * k + 1]! ** 2;
-    return p;
+    on[at] = off > 8 ? 0 : before + 1; this.have = Math.min(size, this.have + 1);
   }
 
-  /** Whether all that the microphone hears now is the sample. Both are the latest LONG samples of the same moment. */
-  only(mic: Float32Array, played: Float32Array, now: number): boolean {
-    const { thin, count, late, gain } = this;
-    let sound = false; // for as long as it can still arrive
-    for (let i = Math.max(0, LONG - FRAME - late * STEP * thin); i < LONG && !sound; i++) sound = Math.abs(played[i]!) > 1e-5;
-    if (!sound) { this.aloneSince = null; return false; }
-    let begun = 0; while (begun < LONG && !mic[begun]) begun++; // the microphone may have been turned on only just now
-    if (count - late < 12) return false; // a sound card with a very high rate: too little is remembered
-    const M = Math.min(count - late, Math.floor(((LONG - begun) / thin - SIZE) / STEP) + 1);
-    if (M < 1) return true;
-
-    if (now - this.tested >= 60) {
-      this.tested = now; this.loud.fill(0);
-      for (let m = 0; m < M + late; m++) this.look(mic, played, m);
-      for (let m = 0; m <= late; m++) this.louder(m);
-      // From where something is heard at all: microphones wake up slowly, and a voice comes out of silence.
-      const level = (m: number) => this.power(this.X[m]!).reduce((a, p) => a + p, 0), enough = level(0) / 20;
-      let since = 1; while (since < M && level(since) >= enough) since++;
-      this.compare(since, now);
-    } else { this.look(mic, played, 0); this.louder(0); }
-    // The latest look against the loudest of what could be arriving now.
-    const heard = this.power(this.X[0]!), may = this.loud;
-    let over = 0, expected = 0;
-    for (let b = 0; b < BANDS; b++) { over += Math.max(0, heard[b]! - MARGIN * gain[b]! * may[b]!); expected += gain[b]! * may[b]!; }
-    const alone = over / POWER < Math.max((FAINT * 0.7) ** 2, 0.09 * expected / POWER);
-    if (!alone) this.aloneSince = null; else this.aloneSince ??= now;
-    return alone;
-  }
-  private louder(m: number) { this.power(this.R[m]!).forEach((p, b) => { this.loud[b] = Math.max(this.loud[b]!, p); }); }
-
-  /** Looks for the delay at which the sample explains the microphone best, over the whole time remembered. */
-  private compare(M: number, now: number) {
-    const { X, R, bins, band, late, lowest, gain } = this;
-    let best = Infinity, all = 0, same = new Float64Array(BANDS), heard = new Float64Array(BANDS), out = new Float64Array(BANDS);
-    for (let j = 0; j <= late; j++) {
-      const c = new Float64Array(BANDS), h = new Float64Array(BANDS), o = new Float64Array(BANDS);
-      let left = 0, sum = 0;
-      for (let k = lowest; k < bins; k++) {
-        let xr = 0, xi = 0, xx = 0, rr = 0;
-        for (let m = 0; m < M; m += 2) {
-          const x = X[m]!, r = R[m + j]!, a = x[2 * k]!, b = x[2 * k + 1]!, p = r[2 * k]!, q = r[2 * k + 1]!;
-          xr += a * p + b * q; xi += b * p - a * q; xx += a * a + b * b; rr += p * p + q * q;
+  private judge(lately: boolean): Heard {
+    this.clear = false;
+    const { late, size, have, hop, rate, low, bins } = this, ago = (S: Spectrum[]) => Array.from({ length: have }, (_, m) => S[(this.at - m + size) % size]!);
+    const R = ago(this.R), X = ago(this.X); let M = 0;
+    while (M < Math.min(WHOLE, have) && this.on[(this.at - M + size) % size]! * hop > WAKE * rate) M++;
+    if (M < 4) return 'unsure';
+    // Only the partials of the sample and what is loud in the microphone: the rest is the noise of the room.
+    const at = (S: Spectrum, k: number) => S[2 * k]! ** 2 + S[2 * k + 1]! ** 2;
+    const loud = (S: Spectrum[], part: number) => {
+      const p = new Float64Array(bins);
+      for (let m = 0; m < S.length; m += 2) for (let k = low; k < bins; k++) p[k]! += at(S[m]!, k);
+      const least = part * p.reduce((a, b) => Math.max(a, b));
+      return (k: number) => p[k]! > least;
+    };
+    const ours = loud(R, 0.01), theirs = loud(X.slice(0, M), 0.05), partials: number[] = [];
+    for (let k = low; k < bins; k++) if (ours(k) || theirs(k)) partials.push(k);
+    /** The part of Y left unexplained by the sample so many looks earlier, and all of it (in power). */
+    const explain = (Y: Spectrum[], delay: number, gains?: Gains['of']) => {
+      let left = 0, all = 0;
+      for (const k of partials) {
+        let a = 0, b = 0, yy = 0, rr = 0;
+        for (let m = 0; m < M && m + delay < have; m++) {
+          const y = Y[m]!, r = R[m + delay]!, p = y[2 * k]!, q = y[2 * k + 1]!, u = r[2 * k]!, v = r[2 * k + 1]!;
+          a += p * u + q * v; b += q * u - p * v; yy += p * p + q * q; rr += u * u + v * v;
         }
-        const e = rr ? (xr * xr + xi * xi) / rr : 0;
-        left += xx - e; sum += xx; c[band[k]!]! += e; h[band[k]!]! += xx; o[band[k]!]! += rr;
+        left += yy - (rr && (a * a + b * b) / rr); all += yy;
+        if (rr) gains?.set(k, [a / rr, b / rr]);
       }
-      if (left < best) { best = left; all = sum; same = c; heard = h; out = o; }
+      return { left, all, part: all && Math.sqrt(left / all) };
+    };
+    let delay = 0, best = explain(X, 0);
+    for (let j = 1; j <= Math.min(late, have - M); j++) { const e = explain(X, j); if (e.part < best.part) { best = e; delay = j; } }
+    // An echo is as unlike the sample as the sample is unlike itself a moment later.
+    const limit = LEAST + ECHO * explain(R, LATER).part, rest = Math.sqrt(best.left / M / POWER);
+    const learn = () => { const of: Gains['of'] = new Map(); explain(X, delay, of); this.alone = { delay, of }; return 'leak' as const; };
+
+    if (this.alone && this.asBefore(this.alone, partials, X, R) < limit) return best.part < 0.8 * limit && M >= FIRST ? learn() : 'leak';
+    const levels = X.slice(0, M).map(x => partials.reduce((a, k) => a + at(x, k), 0));
+    if (Math.max(...levels.slice(0, PAUSE)) < DIP * Math.max(...levels)) return 'leak';
+    this.clear = best.part > limit && rest > FAINT;
+    if (this.clear || lately && best.part > GOES_ON * limit && rest > GOES_ON * FAINT) return 'voice';
+    return M < FIRST || lately ? 'unsure' : learn();
+  }
+  /** The unexplained part of the very latest, if the leak is still what it was alone: tells at once that the voice has stopped. */
+  private asBefore({ delay, of }: Gains, partials: number[], X: Spectrum[], R: Spectrum[]) {
+    let left = 0, all = 0;
+    for (let m = 0; m < 3; m++) for (const k of partials) {
+      const [a, b] = of.get(k) ?? [0, 0], r = R[m + delay], p = X[m]![2 * k]!, q = X[m]![2 * k + 1]!;
+      if (r) { const u = r[2 * k]!, v = r[2 * k + 1]!; left += (p - a * u + b * v) ** 2 + (q - a * v - b * u) ** 2; all += p * p + q * q; }
     }
-    const n = Math.ceil(M / 2) * POWER, left = Math.sqrt(best / n), whole = Math.sqrt(all / n), most = Math.max(...out);
-    if (M < 12) { this.streak = 0; return; }
-    const leak = left < Math.max(0.0015, SAME * whole), other = left > Math.max(FAINT * 0.7, 0.4 * whole);
-    this.streak = leak ? this.streak + 1 : 0;
-    const quiet = this.aloneSince !== null && now - this.aloneSince > 250;
-    for (let b = 0; b < BANDS; b++) if (out[b]! > 1e-4 * most) {
-      if (this.streak >= 3) { gain[b] = same[b]! / out[b]!; this.known[b] = 1; }
-      // A voice where only the sample was expected, or before anything is known: the leak is no more than what
-      // the two have in common. Not lower than half of what is heard: a real leak may be hiding under the voice.
-      else if (other && (quiet || !this.known[b])) gain[b] = Math.min(gain[b]!, Math.max(same[b]! - (heard[b]! - same[b]!) * SIZE / STEP / M, heard[b]! / MARGIN / 4) / out[b]!);
-    }
+    return all ? Math.sqrt(left / all) : Infinity;
   }
 }
