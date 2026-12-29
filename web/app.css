@@ -52,6 +52,7 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
 /* Held down on a phone, the note button must not select text, open a menu or scroll. */
 .actionbar { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 #play { touch-action:none; }
+#playSong.playing { border-color:#d0463f; }
 
 /* The singing screen takes exactly the visible part of the window (dvh: without the browser's bars) and never
    scrolls. The graphs get whatever height is left; a long phrase is packed tighter, see fitPhrase(). Below the
@@ -151,6 +152,9 @@ button.chip { font:inherit; font-variant-numeric:tabular-nums; line-height:1.5; 
   .results .big { font-size:15px; line-height:18px; }
   .actionbar { gap:8px; }
   .actionbar button { padding:8px; min-height:44px; }
+  /* Four in a row. */
+  .actionbar:has(#playSong:not([hidden])) { gap:6px; }
+  .actionbar:has(#playSong:not([hidden])) button { flex:1 1 auto; padding:8px 3px; font-size:15px; }
   #settings { padding:10px 12px; }
   #settings .controls { gap:4px 16px; margin-top:6px; }
 }

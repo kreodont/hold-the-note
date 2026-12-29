@@ -35,6 +35,7 @@ function wrong(): string[] {
   const shown = [...root.querySelectorAll<HTMLElement>('button, select, canvas, #needle, .scale, .big, .cap, .sub, .plot-title, #lyric')].filter(e => e.offsetParent && !e.closest('#settings'));
   for (const id of ['modeNote', 'modeSong', 'openLibrary', 'openSettings', 'songTitle', 'sung', 'cents', 'hold', 'needle', 'graph', 'overview', 'rTotal', 'rIn', 'rBest', 'rDev', 'play', 'start'])
     if (!shown.some(e => e.id === id)) out.push(`${id} is not shown`);
+  if (shown.some(e => e.id === 'playSong') !== !!document.getElementById('modeSong')!.classList.contains('on')) out.push('the song button belongs to the song only');
   for (const e of shown) {
     const r = e.getBoundingClientRect(), chip = chips.contains(e);
     if (chip && !e.matches('.chip.now')) { if (e.matches('button') && r.height < 40) out.push(`chip is ${r.height}px high`); continue; }
@@ -44,6 +45,11 @@ function wrong(): string[] {
       while (hit(from - 1)) from--; while (hit(to + 1)) to++;
       if (to - from < 38) out.push(`the title can be hit only ${to - from}px high`);
     } else if (e.matches('button, select') && r.height < 40) out.push(`${name(e)} is ${r.height}px high`);
+    if (e.closest('.actionbar')) { // four in a row: a finger hits each, the words stay whole and on one line
+      const t = document.createRange(); t.selectNodeContents(e); const w = t.getBoundingClientRect();
+      if (r.height < 44 || r.width < 44) out.push(`${name(e)} is only ${r.width}x${r.height}`);
+      if (w.left < r.left + 2 || w.right > r.right - 2 || w.height > 30) out.push(`${name(e)}: the words do not fit in the button`);
+    }
     if (e.matches('canvas') && r.height < 24) out.push(`${name(e)} is ${r.height}px high`);
     if (chip && (r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5)) out.push('the current syllable is hidden');
     if (e.matches('button') && e.scrollWidth > e.clientWidth + 1) out.push(`${name(e)}: the words do not fit`);
@@ -120,6 +126,7 @@ async function run(engine: typeof chromium) {
           for (const k of [9, 24, 39, 17, 0]) { await me.locator('.chip').nth(k).dispatchEvent('click'); await check(`${tag}-forty-${k}`, k === 24); }
           await me.locator('#phrase').selectOption('0');
         }
+        if (scene === 'song') { await me.locator('#playSong').click(); await me.getByText('■ Песня').waitFor(); await check(`${tag}-playing`); }
         await me.locator('#start').click(); await me.locator('#start.recording').waitFor();
         await me.waitForTimeout(scene === 'song' ? 2000 : 500);
         await check(`${tag}-${scene}-recording`);

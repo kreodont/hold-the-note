@@ -118,8 +118,8 @@ async function run(engine: typeof chromium) {
       ...['tone', 'choir'].map(sound => part({}, async p => {
         if (sound !== 'tone') { await p.locator('#openSettings').tap(); await Promise.all([p.waitForResponse(r => r.url().endsWith(`/sounds/${sound}.mp3`)), p.locator('#sound').selectOption(sound)]); await p.locator('#closeSettings').tap(); await p.waitForTimeout(1000); }
         await p.evaluate(() => { const n = document.getElementById('need') as HTMLSelectElement; n.value = '1'; });
-        const press = { note: '#play', phrase: '#playPhrase' };
-        for (const [a, b] of [['note', 'note'], ['phrase', 'phrase'], ['note', 'phrase'], ['phrase', 'note']] as const) {
+        const press = { note: '#play', phrase: '#playPhrase', song: '#playSong' };
+        for (const [a, b] of [['note', 'note'], ['phrase', 'phrase'], ['note', 'phrase'], ['phrase', 'note'], ['note', 'song'], ['song', 'phrase'], ['phrase', 'song'], ['song', 'note']] as const) {
           await p.locator(press[a]).tap(); await waitSound(p);
           const old = await started(p), change = listen(p, 400);
           await p.locator(press[b]).tap();

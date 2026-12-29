@@ -9,6 +9,8 @@ import { chromium, webkit, type Page } from 'playwright';
 import { launch } from './browser.ts';
 import { voice, type Sung } from './mic.ts';
 import { enter, startApp } from './start.ts';
+import { ELOCHKA } from '../src/shared/elochka.ts';
+import { parseSong } from '../src/shared/song.ts';
 
 const args = process.argv.slice(2), engines = [chromium, webkit].filter(b => !args.some(a => a === 'chromium' || a === 'webkit') || args.includes(b.name()));
 const after = (flag: string) => args.includes(flag) ? args[args.indexOf(flag) + 1]! : '';
@@ -82,6 +84,20 @@ const CASES: Case[] = [
     await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); await p.locator('#playPhrase').click();
     await p.waitForTimeout(3800);
     assert.equal(await chips(), 'skip skip skip now'); assert.equal(await number('#rTotal'), 0, 'the leak is drawn as a voice');
+  } },
+  // The first phrase of the song has ten notes, the second is on by the end; two of them are the same.
+  { name: 'song, silent', sound: 'choir', leak: { gain: 0.1, delay: 0.12 }, async run({ p, number }) {
+    await p.locator('#play').click(); await p.waitForTimeout(1200);
+    await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); await p.locator('#playSong').click();
+    await p.waitForTimeout(9000);
+    assert.equal(await p.locator('#phrase').inputValue(), '1'); assert.equal(await p.locator('.chip.done').count(), 0, 'the leak has sung a syllable'); assert.equal(await number('#rTotal'), 0, 'the leak is drawn as a voice');
+  } },
+  { name: 'song, singing along', sound: 'tone', leak: { gain: 0.1, delay: 0.12 }, set: { 'sustain-need': '1' }, async run({ p, sing, chips }) {
+    const { sections } = parseSong(ELOCHKA).song!, notes = sections[0]!.phrases[0]!.notes.map(n => n.midi);
+    await p.locator('#play').click(); await p.waitForTimeout(1200);
+    await p.locator('#start').click(); await p.locator('#start.recording').waitFor(); await p.locator('#playSong').click();
+    await sing(song(notes, 1.22, 0.08), 0.3);
+    await p.waitForFunction(() => document.querySelectorAll('.chip').length === document.querySelectorAll('.chip.done').length, undefined, { timeout: 15_000 }).catch(async () => assert.fail('stuck at ' + await chips()));
   } },
   { name: 'the sample is over', sound: 'choir', leak: { gain: 0.1, delay: 0.2 }, async run({ p, hold, lift, sing, chips }) {
     await hold(); await p.waitForTimeout(1500); await lift(); await p.waitForTimeout(800); // as quiet as the leak was

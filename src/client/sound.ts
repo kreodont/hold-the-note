@@ -59,32 +59,43 @@ export function chooseSound(name: string) { hush(); chosen = name; void loadSoun
 // still waiting for the phone to allow sound (such a start sees that its turn has passed).
 const CUT = 0.04, AHEAD = 0.015; // seconds: short but without a click; the page's clock may lag behind the sound
 type Voice = { end(t?: number): void; cut(): void; soften(): void };
-let voices: Voice[] = [], turn = 0, queue = 0;
+let voices: Voice[] = [], turn = 0, queue = 0, over: (() => void) | undefined;
 export function hush(): number {
   for (const v of voices) v.cut();
-  voices = []; press = null; queue = 0;
-  return ++turn;
+  voices = []; press = null; queue = 0; turn++;
+  finished();
+  return turn;
 }
+function finished() { const tell = over; over = undefined; tell?.(); }
 /** All that has been played lately, as the page sent it to the speakers; silence until the first sample. */
 export function played(to: Float32Array<ArrayBuffer>) { if (sent) sent.getFloatTimeDomainData(to); }
 /** Whether a sample is heard, queued or held. */
 export const sounding = () => voices.length > 0 || press !== null;
-/** How many notes of a phrase have not begun to sound yet. */
+/** How many notes of a phrase or a song have not begun to sound yet. */
 export const coming = () => queue;
-/** `onNote` is told when each note begins to sound, unless something else has silenced them. */
-export async function playNotes(notes: { midi: number; len: number }[], onNote: (k: number) => void) {
-  const mine = hush();
-  queue = notes.length;
+/** Only the nearest notes are handed to the browser: a song has hundreds of them. */
+const NEAR = 10, LOOK = 500; // s; ms
+/** `onNote` is told when each note begins to sound, `onEnd` once all is over or something else has silenced them. */
+export async function playNotes(notes: { midi: number; len: number }[], onNote: (k: number) => void, onEnd?: () => void) {
+  const mine = hush(), starts: number[] = [];
+  queue = notes.length; over = onEnd;
   try {
     const c = await audio();
     if (mine !== turn) return;
-    let at = c.currentTime + 0.05;
-    for (const [k, n] of notes.entries()) {
-      startVoice(c, n.midi, at).end(at + n.len);
-      setTimeout(() => { if (mine === turn) { queue = notes.length - 1 - k; onNote(k); } }, (at - c.currentTime) * 1000);
-      at += n.len + 0.05; // a short gap for repeated notes
-    }
-  } catch { if (mine === turn) queue = 0; /* sound is not available now */ }
+    let at = c.currentTime + 0.05, told = 0;
+    const go = () => {
+      if (mine !== turn) return;
+      for (let n; (n = notes[starts.length]) && at < c.currentTime + NEAR;) {
+        at = Math.max(at, c.currentTime); // the page was stuck: go on from here, do not catch up
+        startVoice(c, n.midi, at).end(at + n.len);
+        starts.push(at); at += n.len + 0.05; // a short gap for repeated notes
+      }
+      while (told < starts.length && starts[told]! <= c.currentTime) { queue = notes.length - 1 - told; onNote(told++); }
+      if (told === notes.length && c.currentTime >= at) return finished();
+      setTimeout(go, Math.max(5, Math.min(LOOK, ((starts[told] ?? at) - c.currentTime) * 1000)));
+    };
+    go();
+  } catch { if (mine === turn) hush(); /* sound is not available now */ }
 }
 
 /** Starts a note; end(t) makes it fade out so that it is silent at t (or as soon as the fade allows). */

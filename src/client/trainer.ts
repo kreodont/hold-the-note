@@ -24,7 +24,7 @@ const tol = () => +$('tol').value;
 const shift = () => +$('shift').value;
 const songKey = (key: string) => `${key}-${current.id}`;
 let mode = 'song', phraseIdx = 0, noteIdx = 0, noteStartedAt: number | null = null;
-let phraseLog: (number | null)[] = [], advanceTimer: ReturnType<typeof setTimeout> | undefined;
+let phraseLog: (number | null | undefined)[] = [] /* null: missed, undefined: only listened to */, advanceTimer: ReturnType<typeof setTimeout> | undefined;
 const songNote = () => PHRASES[phraseIdx]!.notes[noteIdx];
 const target = () => mode === 'song' ? (songNote() ?? PHRASES[phraseIdx]!.notes.at(-1)!) + shift() : +$('note').value;
 
@@ -103,10 +103,11 @@ function fold(yes: boolean) {
   showPlace();
   if (mode === 'song') fitPhrase();
 }
-function loadPhrase(n: number) {
+/** `on`: the song has come to this phrase by itself and goes on sounding. */
+function loadPhrase(n: number, on = false) {
   clearTimeout(advanceTimer);
   n = Math.max(0, Math.min(PHRASES.length - 1, n));
-  if (n !== phraseIdx) hush(); // the same phrase from the start may be sung along with its sample
+  if (n !== phraseIdx && !on) hush(); // the same phrase from the start may be sung along with its sample
   phraseIdx = n;
   localStorage.setItem(songKey('sustain-phrase'), String(phraseIdx));
   $('phrase').value = phraseIdx;
@@ -125,7 +126,7 @@ function renderPhrase() {
     $('chips').dataset.key = key;
     $('chips').replaceChildren(...labels.map((label, k) => {
       const el = document.createElement('button'), syl = document.createElement('span'), nt = document.createElement('span');
-      el.type = 'button'; el.onclick = () => { led = false; jumpTo(k); };
+      el.type = 'button'; el.onclick = () => { led = false; stopSong(); jumpTo(k); };
       syl.className = 'syl'; syl.textContent = p.syl[k]!;
       nt.className = 'nt'; nt.textContent = label;
       el.append(syl, nt);
@@ -133,7 +134,7 @@ function renderPhrase() {
     }));
   }
   [...$('chips').children].forEach((el: Element, k) => {
-    el.className = 'chip' + (k < noteIdx ? (phraseLog[k] === null ? ' skip' : ' done') : k === noteIdx ? ' now' : '');
+    el.className = 'chip' + (k < noteIdx ? (phraseLog[k] === null ? ' skip' : phraseLog[k] === undefined ? '' : ' done') : k === noteIdx ? ' now' : '');
     if (k === noteIdx) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
   });
   if (fresh) fitPhrase(); else showCurrent();
@@ -156,7 +157,7 @@ function showCurrent() {
 /** A tap on a syllable: the phrase goes on from it, what was passed over does not count. */
 function jumpTo(k: number) {
   clearTimeout(advanceTimer);
-  while (phraseLog.length < k) phraseLog.push(null);
+  while (phraseLog.length < k) phraseLog.push(whole && !recording ? undefined : null);
   phraseLog.length = noteIdx = k;
   holdStart = null; noteStartedAt = null; tail = null;
   say('');
@@ -171,11 +172,33 @@ function follow(k: number) {
   holdStart = null;
 }
 
+/** The whole song is playing: the screen goes after it from phrase to phrase, and a singer is led as by one phrase. */
+let whole = false;
+const stopSong = () => { if (whole) hush(); };
+function showWhole(on: boolean) {
+  whole = on;
+  $('playSong').textContent = on ? '■ Песня' : '▶ Песня';
+  $('playSong').classList.toggle('playing', on);
+}
+function playSong() {
+  if (whole) return hush();
+  const all = PHRASES.flatMap((p, n) => p.notes.map((m, k) => ({ n, k, midi: m + shift(), len: sampleDuration() * p.beats[k]! })));
+  led = true;
+  loadPhrase(0);
+  void playNotes(all, i => {
+    const { n, k } = all[i]!;
+    if (n !== phraseIdx) { const late = tail; loadPhrase(n, true); tail = late; }
+    if (recording) follow(k); else if (noteIdx !== k) jumpTo(k);
+  }, () => showWhole(false));
+  showWhole(true);
+}
+
 /** A held note goes straight on into the next syllable of the same pitch, whose own time begins now; the sample
-    of the phrase sets the pace while it leads. */
+    sets the pace while it leads. */
 function carryOn(t: number) {
   const left = PHRASES[phraseIdx]!.notes.length - noteIdx;
-  if (!left || tail?.midi !== target() || (led && coming() >= left)) return;
+  const later = whole ? PHRASES.slice(phraseIdx + 1).reduce((a, p) => a + p.notes.length, 0) : 0;
+  if (!left || tail?.midi !== target() || (led && coming() >= left + later)) return;
   holdStart = tail.since; countFrom = t; tail = null;
 }
 
@@ -188,8 +211,9 @@ function noteDone(skipped: boolean) {
   carryOn((lastTs! - startedAt) / 1000);
   renderPhrase();
   if (noteIdx < p.notes.length) return;
-  const hit = phraseLog.filter((x): x is number => x !== null), secs = hit.reduce((a, x) => a + x, 0);
   const more = phraseIdx + 1 < PHRASES.length;
+  if (whole && more) return; // the song itself opens the next one
+  const hit = phraseLog.filter(x => typeof x === 'number'), secs = hit.reduce((a, x) => a + x, 0);
   say(`Фраза спета: ${hit.length} из ${p.notes.length} нот, ${fmt(secs)} с.` + (more ? ' Дальше следующая.' : ' Это конец выписанной части.'));
   if (more) advanceTimer = setTimeout(() => { const last = tail; loadPhrase(phraseIdx + 1); tail = last; }, 1800);
 }
@@ -336,7 +360,7 @@ function setRecording(on: boolean) {
   $('start').textContent = on ? 'Стоп' : 'Начать';
   $('start').classList.toggle('recording', on);
 }
-/** `here`: the singer has already chosen the note, stay on it. */
+/** `here`: the singer has already chosen the note, stay on it. A song that is playing keeps its place too. */
 async function startRecording(here = false) {
   $('start').disabled = true; // until the microphone answers
   try {
@@ -352,10 +376,10 @@ async function startRecording(here = false) {
   } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
   samples = []; best = 0; voiced = false; holdStart = null; countFrom = 0; lastTs = null; startedAt = performance.now();
   say('');
-  if (here) {
+  if (here || whole) {
     tail = null; noteStartedAt = null;
     // The phrase is over: the note that sounds is its last one, so that one is sung again.
-    if (mode === 'song' && noteIdx >= PHRASES[phraseIdx]!.notes.length) jumpTo(PHRASES[phraseIdx]!.notes.length - 1);
+    if (here && mode === 'song' && noteIdx >= PHRASES[phraseIdx]!.notes.length) jumpTo(PHRASES[phraseIdx]!.notes.length - 1);
   } else if (mode === 'song') loadPhrase(phraseIdx);
   setRecording(true);
   raf = requestAnimationFrame(tick);
@@ -391,13 +415,13 @@ export function startTrainer(list: Choice[]) {
 
   $('modeNote').onclick = () => setMode('note');
   $('modeSong').onclick = () => setMode('song');
-  $('phrase').onchange = () => loadPhrase(+$('phrase').value);
+  $('phrase').onchange = () => { stopSong(); loadPhrase(+$('phrase').value); };
   $('song').onchange = () => { selectSong($('song').value); loadPhrase(phraseIdx); };
-  $('shift').onchange = () => { localStorage.setItem(songKey('sustain-shift'), String(shift())); renderPhrase(); };
+  $('shift').onchange = () => { localStorage.setItem(songKey('sustain-shift'), String(shift())); stopSong(); renderPhrase(); };
   $('need').onchange = () => localStorage.setItem('sustain-need', $('need').value);
   $('exactOct').onchange = () => localStorage.setItem('sustain-exact', $('exactOct').checked ? '1' : '0');
-  $('prevPhrase').onclick = () => loadPhrase(phraseIdx - 1);
-  $('nextPhrase').onclick = () => loadPhrase(phraseIdx + 1);
+  $('prevPhrase').onclick = () => { stopSong(); loadPhrase(phraseIdx - 1); };
+  $('nextPhrase').onclick = () => { stopSong(); loadPhrase(phraseIdx + 1); };
   $('restartPhrase').onclick = () => { hush(); loadPhrase(phraseIdx); };
   $('skipNote').onclick = () => { if (noteIdx < PHRASES[phraseIdx]!.notes.length) { lastTs = lastTs ?? performance.now(); noteStartedAt = noteStartedAt ?? lastTs; noteDone(true); } };
   $('mic').onchange = () => localStorage.setItem('sustain-mic', $('mic').value);
@@ -416,6 +440,7 @@ export function startTrainer(list: Choice[]) {
     loadPhrase(phraseIdx); // the sample begins with the first note, so does the singer
     void playNotes(p.notes.map((m, k) => ({ midi: m + shift(), len: sampleDuration() * p.beats[k]! })), follow);
   };
+  $('playSong').onclick = playSong;
   $('start').onclick = () => recording ? stopRecording() : startRecording();
   for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => quiet.alive(performance.now()), true);
   navigator.mediaDevices?.addEventListener?.('devicechange', listMics);
