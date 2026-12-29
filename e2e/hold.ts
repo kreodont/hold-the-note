@@ -32,6 +32,14 @@ try {
       assert.ok(await loud() < 0.002); assert.equal(await button(), 'Стоп', 'recording goes on after the finger is lifted');
       await p.mouse.down(); await p.waitForTimeout(500); assert.equal(await button(), 'Стоп'); await p.mouse.up();
       await p.locator('#start').click(); assert.equal(await button(), 'Начать');
+      // The last phrase of the song has been sung: its last note, the one that sounds, can be sung again.
+      await p.mouse.move(0, 0); await p.locator('#phrase').evaluate((e: HTMLSelectElement) => { e.value = '4'; e.dispatchEvent(new Event('change')); });
+      const over = () => p.waitForFunction(() => /Фраза спета/.test(document.querySelector('#songMsg')!.textContent!), undefined, { timeout: 12_000 });
+      await p.locator('#start').click(); await p.waitForFunction(() => document.querySelector('#start')!.textContent === 'Стоп');
+      await p.locator('#chips .chip').nth(3).click(); await over(); await p.locator('#start').click();
+      const again = (await p.locator('#play').boundingBox())!;
+      await p.mouse.move(again.x + 20, again.y + 20); await p.mouse.down(); await p.waitForFunction(() => document.querySelector('#start')!.textContent === 'Стоп');
+      assert.equal(await p.locator('.chip').nth(3).getAttribute('class'), 'chip now', 'a finished phrase waits for its last note'); await over(); await p.mouse.up();
       console.log(`${engine.name()}: holding the note starts the recording in place`);
     } finally { await browser.close(); server.kill(); }
   }));

@@ -1,6 +1,8 @@
 // The sample the singer hears: a plain tone, a piano or a choir singing "a".
 // One mp3 per sound holds a recording for every third semitone from C2 to C6: `at` is where it
 // starts, `len` how long it lasts; choir recordings are seamless loops. Sources: sounds/LICENSE.txt.
+import { Leak } from './leak.ts';
+
 type Bank = { file: string; gain: number; attack: number; release: number; loop?: boolean; at: number[]; len: number[]; buffer?: AudioBuffer; loading?: boolean };
 const SOUNDS: Record<string, Bank> = {
   piano: {
@@ -26,11 +28,12 @@ function declare() {
 /** To be called before the microphone is asked for and after it is let go. */
 export function microphone(on: boolean) { recording = on; declare(); }
 
-let ctx: AudioContext | undefined, chosen = 'tone';
+let ctx: AudioContext | undefined, sent: AnalyserNode | undefined, chosen = 'tone';
 export async function audio(): Promise<AudioContext> {
   declare();
   if (!ctx) {
     const c = ctx = new AudioContext();
+    sent = c.createAnalyser(); sent.fftSize = Leak.length;
     c.addEventListener('statechange', () => { if (c.state !== 'running') hush(); }); // a phone call
   }
   if (ctx.state !== 'running') await ctx.resume();
@@ -60,6 +63,8 @@ export function hush(): number {
   voices = []; press = null;
   return ++turn;
 }
+/** All that has been played lately, as the page sent it to the speakers; silence until the first sample. */
+export function played(to: Float32Array<ArrayBuffer>) { if (sent) sent.getFloatTimeDomainData(to); }
 /** Whether a sample is heard, queued or held. */
 export const sounding = () => voices.length > 0 || press !== null;
 /** `onNote` is told when each note begins to sound, unless something else has silenced them. */
@@ -96,7 +101,7 @@ function startVoice(c: AudioContext, midi: number, at: number): Voice {
   }
   gain.gain.setValueAtTime(0, at);
   gain.gain.linearRampToValueAtTime(level, at + attack);
-  src.connect(gain).connect(out).connect(c.destination);
+  src.connect(gain).connect(out).connect(c.destination); out.connect(sent!);
   const levelAt = (t: number) => level * Math.max(0, Math.min(1, (t - at) / attack, (endAt - t) / release));
   const voice: Voice = {
     // Fades apart from the note's own rise and fall, which may be under way.

@@ -1,9 +1,10 @@
 // The trainer itself: look and behaviour are those of the original single-page version.
 import { chipText, formatSong, latin, phraseText, type Song } from '../shared/song.ts';
 import { nameOf, neighbours } from './names.ts';
+import { Leak } from './leak.ts';
 import { detectPitch } from './pitch.ts';
 import { Quiet } from './quiet.ts';
-import { audio, chooseSound, holdButton, hush, microphone, playNotes, sounding } from './sound.ts';
+import { audio, chooseSound, holdButton, hush, microphone, played, playNotes, sounding } from './sound.ts';
 import { $ as byId } from './ui.ts';
 
 const $ = (id: string) => byId<any>(id);
@@ -190,7 +191,7 @@ function noteDone(skipped: boolean) {
   if (more) advanceTimer = setTimeout(() => { const last = tail; loadPhrase(phraseIdx + 1); tail = last; }, 1800);
 }
 
-let rate = 0, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, raf = 0, startedAt = 0;
+let rate = 0, analyser: AnalyserNode, stream: MediaStream | undefined, buf: Float32Array<ArrayBuffer>, sent: Float32Array<ArrayBuffer>, leak: Leak, raf = 0, startedAt = 0;
 let samples: Sample[] = [], lastTs: number | null = null, holdStart: number | null = null, best = 0;
 
 async function listMics() {
@@ -217,8 +218,8 @@ function centsOff(freq: number, midi: number) {
   return cents;
 }
 function tick(ts: number) {
-  analyser.getFloatTimeDomainData(buf);
-  const f = detectPitch(buf, rate);
+  analyser.getFloatTimeDomainData(buf); played(sent);
+  const own = leak.only(buf, sent, performance.now()), f = own ? null : detectPitch(buf.subarray(-4096), rate); // our own sample is not a voice
   const t = (ts - startedAt) / 1000, dt = lastTs ? (ts - lastTs) / 1000 : 0;
   lastTs = ts;
   quiet.heard(!!f, performance.now());
@@ -332,13 +333,17 @@ async function startRecording(here = false) {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(mic ? { deviceId: { exact: mic } } : {}) } });
     void listMics();
     audio().catch(() => {}); // a phone may pause the sound while it turns the microphone on
-    rate = c.sampleRate; analyser = c.createAnalyser(); analyser.fftSize = 4096;
-    buf = new Float32Array(analyser.fftSize);
+    rate = c.sampleRate; analyser = c.createAnalyser(); analyser.fftSize = Leak.length;
+    buf = new Float32Array(Leak.length); sent = new Float32Array(Leak.length); leak = new Leak(rate);
     c.createMediaStreamSource(stream).connect(analyser);
   } catch (e) { microphone(false); alert('Нет доступа к микрофону: ' + (e as Error).message); return; } finally { $('start').disabled = false; }
   samples = []; best = 0; holdStart = null; lastTs = null; startedAt = performance.now();
   say('');
-  if (here) { tail = null; needAttack = false; noteStartedAt = null; } else if (mode === 'song') loadPhrase(phraseIdx);
+  if (here) {
+    tail = null; needAttack = false; noteStartedAt = null;
+    // The phrase is over: the note that sounds is its last one, so that one is sung again.
+    if (mode === 'song' && noteIdx >= PHRASES[phraseIdx]!.notes.length) jumpTo(PHRASES[phraseIdx]!.notes.length - 1);
+  } else if (mode === 'song') loadPhrase(phraseIdx);
   setRecording(true);
   raf = requestAnimationFrame(tick);
 }
